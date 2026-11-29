@@ -9,6 +9,16 @@ Every npm package (`@christianirack/brainllm`, its seven native platform package
 
 ## [Unreleased]
 
+### Fixed
+
+- Large static sites build much faster: public asset URLs are rewritten in one pass over each page instead of one copy
+  of the page per asset and delimiter, the service worker's precache list no longer orders every link of a page, and
+  precompression uses one thread per core up to 8 (`BRAIN_COMPRESS_WORKERS` fixes the count). Its cache keeps up to
+  16384 files per codec and survives BRAINLLM upgrades that leave the codecs alone, so unchanged files are not
+  recompressed (a 1442-page site spent 215 s in cache/SW and 458 s compressing 4477 files).
+- B0776 no longer reports links that a `[...rest]` view answers (`/guide/a/b` with `views/guide/[...rest].brain`);
+  build link checks, localized links and B1877 also read a catch-all segment as the router does.
+
 ## [0.10.46] - 2026-11-29
 
 ### Fixed

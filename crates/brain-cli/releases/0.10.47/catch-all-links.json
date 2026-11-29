@@ -1,0 +1,14 @@
+{
+  "id": "catch-all-links",
+  "kind": "fix",
+  "title": "Links that a [...rest] view answers are no longer reported as missing",
+  "why": "A catch-all view that enumerates its pages with paths() answers every path below it, but B0776 only understood one-segment parameters and warned about valid links.",
+  "changelog": [
+    "B0776 no longer reports links that a `[...rest]` view answers"
+  ],
+  "guide": "SPEC.md",
+  "affects": [
+    "views/**",
+    "comp/**"
+  ]
+}

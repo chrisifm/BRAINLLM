@@ -103,6 +103,13 @@ fn check_reports_stale_links_by_source_line_and_titles_that_repeat_the_site_name
     .unwrap();
     let t = text(&brain(&dir, &["check"]));
     assert_eq!(t.matches("B0776").count(), 2, "one finding per source line: {t}");
+    // a `[...rest]` view (its pages come from paths()) answers every path below it before the build
+    std::fs::create_dir_all(dir.join("views/guide")).unwrap();
+    std::fs::write(dir.join("views/guide/[...rest].brain"), "<meta seo title=\"Guide\" description=\"Every guide page.\">\n<main><h1>Guide</h1></main>\n").unwrap();
+    std::fs::write(dir.join("comp/more.brain"), "<nav><a href=\"/guide/a/b\">G</a> <a href=\"/guide\">G</a></nav>\n").unwrap();
+    let t = text(&brain(&dir, &["check"]));
+    assert!(!t.contains("`/guide/a/b`") && t.contains("comp/more.brain:1:1 warning B0776") && t.contains("`/guide`"), "{t}");
+    std::fs::remove_file(dir.join("comp/more.brain")).unwrap();
     assert!(t.contains("comp/nav.brain:2:1 warning B0776") && t.contains("`/gone`, `/also-gone`"), "{t}");
     assert!(t.contains("comp/nav.brain:5:1 warning B0776") && t.contains("`/third`"), "{t}");
     let app = std::fs::read_to_string(dir.join("app.brain")).unwrap();

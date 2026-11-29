@@ -1,0 +1,15 @@
+{
+  "id": "large-site-build-phases",
+  "kind": "fix",
+  "title": "Large static sites spend far less time in cache/SW and compression",
+  "why": "A 1442-page static site spent 215 s rewriting asset URLs and 458 s compressing 4477 files on two threads with a cache that every release emptied; a deploy gateway stopped the build.",
+  "changelog": [
+    "Large static sites build much faster",
+    "precompression uses one thread per core up to 8"
+  ],
+  "guide": "SPEC.md",
+  "affects": [
+    "public/**",
+    "brain.json"
+  ]
+}

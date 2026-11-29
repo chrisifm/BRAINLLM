@@ -595,10 +595,18 @@ pub fn matches_pattern(pattern: &str, path: &str) -> bool {
         return false; // the 404 page catches everything; it does not make a link valid
     }
     let (a, b): (Vec<&str>, Vec<&str>) = (pattern.split('/').collect(), path.split('/').collect());
-    a.len() == b.len()
-        && a.iter()
-            .zip(&b)
-            .all(|(x, y)| x.starts_with(':') && !y.is_empty() || x == y)
+    let segment = |(x, y): (&&str, &&str)| x.starts_with(':') && !y.is_empty() || x == y;
+    // `*rest` (a `[...rest].brain` view, always last) takes one or more remaining segments, as the router does
+    // (`brain_pack::routes::matches`): an empty remainder or a `_`/`.` segment is not answered
+    if let Some(at) = a.iter().position(|x| x.len() > 1 && x.starts_with('*')) {
+        let rest: Vec<&str> = b.iter().skip(at).copied().filter(|s| !s.is_empty()).collect();
+        return at + 1 == a.len()
+            && b.len() > at
+            && a[..at].iter().zip(&b).all(segment)
+            && !rest.is_empty()
+            && rest.iter().all(|s| !s.starts_with('_') && !s.starts_with('.'));
+    }
+    a.len() == b.len() && a.iter().zip(&b).all(segment)
 }
 
 /// Whether a page is meant to rank: not the not-found page (`*`) or another special page (`!…`), not noindex, not
@@ -1710,6 +1718,23 @@ fn anchor_fix<'a>(frag: &str, ids: impl Iterator<Item = &'a str>) -> String {
     }
     let list: Vec<String> = have.iter().map(|x| format!("`#{x}`")).collect();
     format!("`~N` ids are assigned per component instance and this page has {} of them: link {}", have.len(), list.join(" or "))
+}
+
+#[cfg(test)]
+mod pattern_tests {
+    use super::matches_pattern;
+
+    #[test]
+    fn a_catch_all_answers_one_or_more_segments_like_the_router() {
+        for path in ["/buscar", "/a/b/c", "/llms/"] {
+            assert!(matches_pattern("/*rest", path), "{path}");
+        }
+        assert!(matches_pattern("/docs/*rest", "/docs/intro/setup") && matches_pattern("/:lang/*rest", "/en/a"));
+        for path in ["/", "/docs", "/docs/", "/other/intro", "/docs/_private", "/docs/.env"] {
+            assert!(!matches_pattern("/docs/*rest", path), "{path}");
+        }
+        assert!(matches_pattern("/users/:id", "/users/7") && !matches_pattern("/users/:id", "/users/7/edit") && !matches_pattern("*", "/x"));
+    }
 }
 
 #[cfg(test)]

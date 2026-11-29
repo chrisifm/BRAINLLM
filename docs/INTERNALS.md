@@ -859,6 +859,15 @@ failure message, so a stuck view is killed after 60 s and named (route, page k o
 whole serial run, which stopped a 1442-page site whose views all settled. Over 100 pages, contiguous slices of jobs run
 in one process per 100 pages, up to 4 (`std::thread::scope`, results merged in job order); module state was never shared on purpose
 between pages (`__brainIds` only marks a new page, so instance ids do not depend on the slice).
+Large-site build phases (2026-11-29): `cache::rewrite` (public asset URLs, and every output file under `staticOutput`
+relocation) is one pass: an opening byte starts a token that ends at the first closing byte and is looked up whole,
+bounded by the longest key; keys that hold such bytes keep the per-key scan (equivalence test against the old
+algorithm in `cache.rs`). The precache keeps only a page's immutable chunks before ordering them, and the manifest's
+LINKS markers are searched from the last replacement. Precompression runs on up to 8 threads and its cache entries key
+on `BRAIN_COMPRESS_FP` (own gzip, Brotli wrapper, locked brotli/zstd entries) with 16384 entries per codec
+directory: a 1442-page site spent 215 s in cache/SW and 458 s compressing 4477 files on 2 threads, with a 512-entry
+cache that the toolchain fingerprint emptied on every release. Every page still changes when any file does (the
+`brain-build` meta), so a page's own compression is paid once per build that changes the site.
 History API writes (2026-11-29): a Navigation API `navigate` event with `destination.sameDocument` that is not a
 traverse or a hash change comes from `history.pushState`/`replaceState` (app code, `urlState`, the redirect bookkeeping
 in `load`); the router lets it commit untouched and runs `__brainURLRestore` in a microtask, so urlState cells follow.

@@ -75,4 +75,24 @@ fn main() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     println!("cargo:rustc-env=BRAIN_PACK_FP={hash}");
+
+    // `BRAIN_COMPRESS_FP`: what precompressed output depends on — the own gzip and the Brotli wrapper, and the locked
+    // brotli/zstd crates (their whole lock entries, checksum included). The workspace's own versions in the lock are
+    // left out on purpose, so a release that leaves the codecs alone keeps every `.gz`/`.br`/`.zst` cache entry.
+    let mut codec = Vec::new();
+    for name in ["src/gzip.rs", "src/brotli.rs"] {
+        let file = here.join(name);
+        println!("cargo:rerun-if-changed={}", file.display());
+        codec.extend_from_slice(name.as_bytes());
+        codec.extend_from_slice(&fingerprint_sha::sha256(&std::fs::read(&file).expect("codec fingerprint input")));
+    }
+    let lock = std::fs::read_to_string(here.join("../../Cargo.lock")).expect("workspace lock");
+    for block in lock.split("[[package]]") {
+        let name = block.lines().find_map(|l| l.strip_prefix("name = \"")).unwrap_or("");
+        if name.starts_with("brotli") || name.starts_with("zstd") {
+            codec.extend_from_slice(block.trim().as_bytes());
+        }
+    }
+    let codec = fingerprint_sha::sha256(&codec).iter().map(|b| format!("{b:02x}")).collect::<String>();
+    println!("cargo:rustc-env=BRAIN_COMPRESS_FP={codec}");
 }

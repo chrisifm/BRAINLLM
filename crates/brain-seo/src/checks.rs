@@ -130,7 +130,7 @@ fn structured_not_on_page(doc: &Doc) -> Option<Finding> {
 fn url_form(cfg: &Config, route: &str, doc: &Doc) -> Vec<Finding> {
     let mut out = Vec::new();
     let path = route.split('?').next().unwrap_or(route);
-    let plain = path.split('/').filter(|s| !s.starts_with(':'));
+    let plain = path.split('/').filter(|s| !s.starts_with(':') && !(s.len() > 1 && s.starts_with('*')));
     if plain.clone().any(|s| s.contains('_')) {
         out.push(note("B1877", Level::Info, "the URL separates words with `_`".into(), "Google suggests hyphens: they read as word separators"));
     }

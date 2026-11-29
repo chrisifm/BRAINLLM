@@ -5,6 +5,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 const MAX: usize = 16 * 1024 * 1024;
 const ENTRIES: usize = 512;
+/// Precompressed copies (`.gz`, `.br`, `.zst`): one entry per text file of the site, so a 4477-file static site needs
+/// that many; 512 kept a stable eighth of it and recompressed the rest on every build. Bytes stay bounded by TOTAL.
+pub(crate) const CODEC_ENTRIES: usize = 16384;
 const TOTAL: u64 = 128 * 1024 * 1024;
 const MAGIC: &[u8; 8] = b"BRAINBC2";
 static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -179,21 +182,21 @@ fn scan_evict(dir: &Path, incoming: &Path, size: u64, entries: usize, total: u64
     Some((count, used))
 }
 /// One scan at a time per directory across processes; another process holding the lock means skip this write.
-fn reserve_scan(dir: &Path, path: &Path, size: u64) -> Option<(usize, u64)> {
+fn reserve_scan(dir: &Path, path: &Path, size: u64, entries: usize) -> Option<(usize, u64)> {
     let lock_path = dir.join(".write.lock");
     if fs::symlink_metadata(&lock_path).is_ok_and(|m| !m.is_file() || m.file_type().is_symlink()) {
         return None;
     }
     let lock = OpenOptions::new().write(true).create(true).truncate(false).open(lock_path).ok()?;
     let _guard = lock.try_lock().ok()?;
-    scan_evict(dir, path, size, ENTRIES, TOTAL)
+    scan_evict(dir, path, size, entries, TOTAL)
 }
-fn store(dir: &Path, path: &Path, output: &[u8]) -> bool {
+fn store(dir: &Path, path: &Path, output: &[u8], entries: usize) -> bool {
     if output.len() > MAX {
         return false;
     }
     let size = 48 + output.len() as u64;
-    if !crate::cache_budget::reserve(dir, size, ENTRIES, TOTAL, || reserve_scan(dir, path, size)) {
+    if !crate::cache_budget::reserve(dir, size, entries, TOTAL, || reserve_scan(dir, path, size, entries)) {
         return false;
     }
     let temp = dir.join(format!(
@@ -224,6 +227,17 @@ pub(crate) fn get(
     kind: &str,
     input: &[u8],
     fingerprint: &str,
+    compute: impl FnOnce() -> Result<Vec<u8>, String>,
+) -> Result<Vec<u8>, String> {
+    get_bounded(root, kind, input, fingerprint, ENTRIES, compute)
+}
+/// `get` with the entry limit of the kind's directory (`CODEC_ENTRIES` for precompressed copies).
+pub(crate) fn get_bounded(
+    root: &Path,
+    kind: &str,
+    input: &[u8],
+    fingerprint: &str,
+    entries: usize,
     compute: impl FnOnce() -> Result<Vec<u8>, String>,
 ) -> Result<Vec<u8>, String> {
     if input.len() > 32 * 1024 * 1024 {
@@ -259,7 +273,7 @@ pub(crate) fn get(
         }
     };
     if let Some((dir, path)) = location {
-        if store(&dir, &path, &output) {
+        if store(&dir, &path, &output, entries) {
             WRITES.fetch_add(1, Ordering::Relaxed);
             brain_metrics::count(brain_metrics::Counter::BuildCacheWrites, 1);
         } else {
@@ -286,6 +300,19 @@ mod tests {
         ));
         fs::create_dir(&p).unwrap();
         Scratch(p)
+    }
+    #[test]
+    fn a_codec_directory_keeps_a_whole_large_site() {
+        let root = root();
+        let p = &root.0;
+        let inputs: Vec<Vec<u8>> = (0..ENTRIES + 88).map(|i| format!("page {i}").into_bytes()).collect();
+        for input in &inputs {
+            get_bounded(p, "gz", input, "codec", CODEC_ENTRIES, || Ok(input.clone())).unwrap();
+            get(p, "min", input, "v", || Ok(input.clone())).unwrap();
+        }
+        let hits = |kind: &str, entries: usize| inputs.iter().filter(|input| get_bounded(p, kind, input, if kind == "gz" { "codec" } else { "v" }, entries, || Ok(Vec::new())).unwrap() == **input).count();
+        assert_eq!(hits("gz", CODEC_ENTRIES), inputs.len(), "every page of the site is still cached");
+        assert!(hits("min", ENTRIES) <= ENTRIES, "ordinary kinds stay bounded by entry count");
     }
     #[test]
     fn key_changes_with_input_kind_and_toolchain_and_corruption_is_a_miss() {

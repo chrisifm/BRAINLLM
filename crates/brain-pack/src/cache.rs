@@ -516,7 +516,9 @@ fn precache_with_assets(pages: &[PageRef], files: &BTreeMap<String, String>, bin
     }
     for p in pages {
         let Some(html) = files.get(p.file) else { continue };
-        for u in attr_urls(html) {
+        // only the page's own immutable chunks are candidates: filtering first keeps a page with hundreds of links from
+        // ordering each of them by its first appearance (a full scan of the page per link)
+        for u in attr_urls(html, |u| immutable.contains(crate::url_key(u, pre))) {
             // dictionaries are per locale: only the visited language's ever downloads (§37), so none is precached
             if immutable.contains(crate::url_key(&u, pre)) && !crate::url_key(&u, pre).rsplit('/').next().unwrap_or("").starts_with("i18n-") && (u.ends_with(&format!(".{}", ext.js())) || u.ends_with(&format!(".{}", ext.css()))) {
                 add(u, &mut out);
@@ -526,25 +528,22 @@ fn precache_with_assets(pages: &[PageRef], files: &BTreeMap<String, String>, bin
     out
 }
 
-/// Every `href="…"` / `src="…"` / `import … from"…"` URL in a page, in document order.
-fn attr_urls(html: &str) -> Vec<String> {
-    let mut out = Vec::new();
+/// Every `href="…"` / `src="…"` / `import … from"…"` URL in a page that `keep` accepts, in document order.
+fn attr_urls(html: &str, keep: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut seen: Vec<String> = Vec::new();
+    let mut known = std::collections::HashSet::new();
     for pat in ["href=\"", "src=\"", "from\"", "from \""] {
         let mut rest = html;
         while let Some(i) = rest.find(pat) {
             let s = &rest[i + pat.len()..];
             let Some(e) = s.find('"') else { break };
-            out.push((i, s[..e].to_string()));
+            if keep(&s[..e]) && known.insert(&s[..e]) {
+                seen.push(s[..e].to_string());
+            }
             rest = &s[e..];
         }
     }
     // keep document order across the patterns (offsets are relative, so order by first appearance instead)
-    let mut seen = Vec::new();
-    for (_, u) in out {
-        if !seen.contains(&u) {
-            seen.push(u);
-        }
-    }
     seen.sort_by_key(|u| html.find(u.as_str()).unwrap_or(usize::MAX));
     seen
 }
@@ -1070,11 +1069,55 @@ fn js(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-/// Replaces every whole-URL reference to a hashed public asset.
+/// What may precede a whole URL (`=`: unquoted attribute values in minified template markup, `<img src=/logo.svg>`,
+/// QA #124) and what may follow it.
+const URL_OPEN: &[u8] = b"\"'`( ,=>";
+const URL_CLOSE: &[u8] = b"\"'`) ,?#><\\";
+
+/// Replaces every whole-URL reference to a hashed public asset: a key right after a `URL_OPEN` byte and followed by a
+/// `URL_CLOSE` byte or the end. Runs on every page and chunk of a build, so ordinary keys (no open or close byte
+/// inside) are found in one pass: each open byte starts a token that ends at the first close byte, looked up whole.
+/// Such a token holds no close byte, so it is the only key that can match there and replacements never overlap: the
+/// result equals one scan per key and opening byte (which copied every page 8 times per asset: 215 s on a 1442-page
+/// site). The rare keys with those bytes inside keep that scan, after the others, as before (a key that is a prefix of
+/// another sorts first).
 pub fn rewrite(src: &str, hashed: &BTreeMap<String, String>) -> String {
-    let mut out = src.to_string();
-    for (p, url) in hashed {
-        // `=`: unquoted attribute values in minified template markup (`<img src=/logo.svg>`, QA #124)
+    if hashed.is_empty() {
+        return src.to_string();
+    }
+    let ordinary = |p: &str| !p.is_empty() && !p.bytes().any(|c| URL_OPEN.contains(&c) || URL_CLOSE.contains(&c));
+    let plain: std::collections::HashMap<&str, &str> = hashed.iter().filter(|(p, _)| ordinary(p)).map(|(p, u)| (p.as_str(), u.as_str())).collect();
+    let longest = plain.keys().map(|p| p.len()).max().unwrap_or(0);
+    let mut first = [false; 256];
+    for p in plain.keys() {
+        first[p.as_bytes()[0] as usize] = true;
+    }
+    let bytes = src.as_bytes();
+    let mut out = String::with_capacity(src.len());
+    let (mut last, mut i) = (0, 0);
+    while !plain.is_empty() && i + 1 < bytes.len() {
+        if URL_OPEN.contains(&bytes[i]) && first[bytes[i + 1] as usize] {
+            // all URL_OPEN/URL_CLOSE bytes are ASCII, so both ends are char boundaries; a token longer than every key
+            // cannot match, which keeps the pass linear
+            let start = i + 1;
+            let limit = (start + longest + 1).min(bytes.len());
+            let end = bytes[start..limit].iter().position(|c| URL_CLOSE.contains(c)).map(|n| start + n).or((limit == bytes.len()).then_some(limit));
+            if let Some(url) = end.and_then(|end| plain.get(&src[start..end]).map(|url| (end, url))) {
+                out.push_str(&src[last..start]);
+                out.push_str(url.1);
+                last = url.0;
+                i = url.0; // the close byte may open the next URL (`/a.png,/b.png` in a srcset)
+                continue;
+            }
+        }
+        i += 1;
+    }
+    out.push_str(&src[last..]);
+    let odd: Vec<(&String, &String)> = hashed.iter().filter(|(p, _)| !ordinary(p) && !p.is_empty()).collect();
+    for (p, url) in odd {
+        if !out.contains(p.as_str()) {
+            continue;
+        }
         for b in ["\"", "'", "`", "(", " ", ",", "=", ">"] {
             let pat = format!("{b}{p}");
             let mut res = String::with_capacity(out.len());
@@ -1604,5 +1647,69 @@ mod static_layout_xml_tests {
         let out = super::rewrite(source, &urls);
         assert!(out.contains("<image:loc>https://example.test/img/og/page.png</image:loc>"));
         assert!(out.contains("<url>https://example.test/og/page.png.backup</url>"));
+    }
+}
+
+#[cfg(test)]
+mod rewrite_tests {
+    use std::collections::BTreeMap;
+
+    /// The earlier rewrite (one scan per key and opening character): the single pass must give the same bytes.
+    fn reference(src: &str, hashed: &BTreeMap<String, String>) -> String {
+        let mut out = src.to_string();
+        for (p, url) in hashed {
+            for b in ["\"", "'", "`", "(", " ", ",", "=", ">"] {
+                let pat = format!("{b}{p}");
+                let mut res = String::with_capacity(out.len());
+                let mut last = 0;
+                for (i, _) in out.match_indices(&pat) {
+                    let end = i + pat.len();
+                    if out[end..].chars().next().is_none_or(|c| matches!(c, '"' | '\'' | '`' | ')' | ' ' | ',' | '?' | '#' | '>' | '<' | '\\')) {
+                        res.push_str(&out[last..i]);
+                        res.push_str(b);
+                        res.push_str(url);
+                        last = end;
+                    }
+                }
+                res.push_str(&out[last..]);
+                out = res;
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn the_single_pass_matches_one_scan_per_key() {
+        let hashed: BTreeMap<String, String> = [
+            ("/a.png", "/_b/1.png"),
+            ("/a.png.bak", "/_b/2.bak"),
+            ("/app/a.png", "/app/_b/1.png"),
+            ("/img/b.svg", "/_b/3.svg"),
+            ("/my file.png", "/_b/4.png"),
+            ("/my", "/_b/5"),
+            ("https://example.test/og.png", "https://example.test/img/og.png"),
+            ("/\u{e9}.png", "/_b/6.png"),
+        ]
+        .into_iter()
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .collect();
+        let pages = [
+            "<img src=\"/a.png\"><img src=/a.png alt=x><img src='/a.png?v=1#x'>",
+            "<img srcset=\"/a.png 1x,/img/b.svg 2x\">url(/img/b.svg) `/a.png` /a.pngx /a.png.bak /a.png.bakery",
+            "<link href=\"/app/a.png\"><a href=\"/my file.png\">x</a> \"/my\" ,/my, /my/sub",
+            "<loc>https://example.test/og.png</loc><x>https://example.test/og.png.old</x>",
+            "a=/a.png;b=(/a.png)=/a.png>/a.png<\\\"/a.png\\\"",
+            "x /\u{e9}.png \"/\u{e9}.png\" /a.png",
+            "/a.png",
+            "",
+            "(/a.png",
+            "=/a.png=/a.png=/img/b.svg",
+        ];
+        for page in pages {
+            assert_eq!(super::rewrite(page, &hashed), reference(page, &hashed), "{page:?}");
+        }
+        assert_eq!(super::rewrite("<img src=\"/a.png\">", &BTreeMap::new()), "<img src=\"/a.png\">");
+        let long = format!("<p>{}</p><img src=\"/a.png\">", "=/a".repeat(20_000));
+        assert_eq!(super::rewrite(&long, &hashed), reference(&long, &hashed));
     }
 }

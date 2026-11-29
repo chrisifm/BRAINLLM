@@ -151,6 +151,27 @@ fn cached_bytes(root: &Path, kind: &str, input: &[u8], f: impl FnOnce() -> Resul
     build_cache::get(root,kind,input,env!("BRAIN_PACK_FP"),f)
 }
 
+/// A precompressed copy (`.gz`, `.br`, `.zst`) depends only on the input bytes and the codec: keyed by the codecs'
+/// fingerprint (`BRAIN_COMPRESS_FP`, build.rs) instead of the whole toolchain's, it survives a BRAINLLM upgrade that
+/// leaves the codecs alone (a 1442-page site recompressed all 4477 files after every release).
+fn cached_codec(root: &Path, kind: &str, input: &[u8], f: impl FnOnce() -> Result<Vec<u8>, String>) -> Result<Vec<u8>, String> {
+    build_cache::get_bounded(root, kind, input, env!("BRAIN_COMPRESS_FP"), build_cache::CODEC_ENTRIES, f)
+}
+
+#[cfg(test)]
+#[test]
+fn compress_workers_never_exceed_the_files() {
+    assert_eq!((compress_workers(0), compress_workers(1)), (1, 1));
+    assert!((1..=64).contains(&compress_workers(10_000)));
+}
+
+/// Threads that precompress the build: one per core up to 8 (each file is independent and lands in a sorted map, so
+/// the output does not depend on the count). `BRAIN_COMPRESS_WORKERS` (1..=64) fixes it, e.g. 1 or 2 on a busy server.
+fn compress_workers(files: usize) -> usize {
+    let fixed = std::env::var("BRAIN_COMPRESS_WORKERS").ok().and_then(|v| v.trim().parse::<usize>().ok()).filter(|n| (1..=64).contains(n));
+    fixed.unwrap_or_else(|| std::thread::available_parallelism().map_or(2, |n| n.get()).min(8)).clamp(1, files.max(1))
+}
+
 /// brain.json `"base"` (#148): where the app is hosted, normalized to `/` or `/x/…/`. Read here so the build needs
 /// no extra input; only a top-level `"base"` string counts.
 pub fn read_base(root: &Path) -> String {
@@ -658,7 +679,7 @@ impl LocaleLinks {
         let got: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
         for (i, w) in want.iter().enumerate() {
             if w.starts_with('*') {
-                return true;
+                return got.len() > i; // `*rest` needs at least one segment, as the router (`routes::matches`)
             }
             match got.get(i) {
                 Some(g) if w.starts_with(':') || w == g => {}
@@ -2578,13 +2599,17 @@ fn build_inner_with_options(
         if let Some(r) = files.remove("_server/redirects.json") {
             m = m.replacen("{\"v\":1,", &format!("{{\"v\":1,\"redirects\":{},", r.trim()), 1);
         }
-        // each route's preloads, from its final template (with the integrity the SRI pass added)
-        while let Some(i) = m.find(&format!("\"{LINKS}")) {
+        // each route's preloads, from its final template (with the integrity the SRI pass added); the search resumes
+        // after each replacement (the JSON put there holds no marker), so a manifest with a route per page is read once
+        let marker = format!("\"{LINKS}");
+        let mut from = 0;
+        while let Some(i) = m[from..].find(&marker).map(|i| from + i) {
             let end = m[i + 1..].find('"').map_or(m.len(), |e| i + 1 + e + 1);
             let page = m[i + 1 + LINKS.len()..end - 1].to_string();
             let list = files.get(&page).map(|h| cache::early_link_list(h, &pre)).unwrap_or_default();
             let json = format!("[{}]", list.iter().map(|l| prerender_json(l)).collect::<Vec<_>>().join(","));
             m.replace_range(i..end, &json);
+            from = i + json.len();
         }
         if let Some(warmup) = &data_warmup {
             let site = warmup.validate_manifest(&m, input.site.as_deref())?;
@@ -2607,7 +2632,7 @@ fn build_inner_with_options(
         for path in ["_headers", "_redirects", "_brain/nginx.conf", "_brain/Caddyfile"] { files.remove(path); }
     }
     // 5. Report and precompression (.gz and .br next to static text files, §26).
-    // gzip with optimal parsing is the slowest pass: cached by content and spread over threads
+    // gzip with optimal parsing is the slowest pass: cached by content and codec, and spread over threads
     // host config files are read by the host, never downloaded: no .gz for them
     // text files, plus the binary copies whose format compresses (SVG, JSON, XML, icons…: QA #21 F7)
     let compressible = |p: &str| p.rsplit_once('.').is_some_and(|(_, e)| matches!(e, "svg" | "json" | "txt" | "xml" | "webmanifest" | "ico" | "map" | "wasm" | "csv" | "md" | "css"));
@@ -2624,7 +2649,7 @@ fn build_inner_with_options(
     let next = std::sync::atomic::AtomicUsize::new(0);
     let compressed = std::sync::atomic::AtomicUsize::new(0);
     report("compress", 0, entries.len());
-    let workers = std::thread::available_parallelism().map_or(2, |n| n.get()).min(2).min(entries.len().max(1));
+    let workers = compress_workers(entries.len());
     let root = input.root.clone(); // `input` holds the (non-Sync) compile closure: share only the root
     let metrics = brain_metrics::current();
     std::thread::scope(|sc| {
@@ -2633,11 +2658,11 @@ fn build_inner_with_options(
                 let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let Some((p, c)) = entries.get(i) else { break };
                 brain_metrics::count(brain_metrics::Counter::Compressions, 1);
-                let z = cached_bytes(&root, gzip_key, c, || Ok(gzip::gzip(c, gzip_iterations))).unwrap_or_else(|_| gzip::gzip(c, gzip_iterations));
-                let br = cached_bytes(&root, brotli_key, c, || if brotli_quality == 11 { brotli::compress(c) } else { brotli::compress_with_quality(c, brotli_quality) });
+                let z = cached_codec(&root, gzip_key, c, || Ok(gzip::gzip(c, gzip_iterations))).unwrap_or_else(|_| gzip::gzip(c, gzip_iterations));
+                let br = cached_codec(&root, brotli_key, c, || if brotli_quality == 11 { brotli::compress(c) } else { brotli::compress_with_quality(c, brotli_quality) });
                 // zstd (Chrome 123+, Firefox 126+): kept only when it beats Brotli, because every client that accepts
                 // zstd also accepts br and servers (Caddy's `precompressed zstd br gzip` included) pick it first
-                let zst = cached_bytes(&root, zstd_key, c, || zstd::bulk::compress(c, zstd_level).map_err(|e| format!("zstd: {e}")));
+                let zst = cached_codec(&root, zstd_key, c, || zstd::bulk::compress(c, zstd_level).map_err(|e| format!("zstd: {e}")));
                 let mut r = results.lock().unwrap();
                 let br_len = br.as_ref().map_or(c.len(), |b| b.len().min(c.len()));
                 if let Ok(br) = br { if br.len() < c.len() { r.insert(format!("{p}.br"), br); } }
@@ -2687,7 +2712,7 @@ fn build_inner_with_options(
         // A page rendered per request (`_server/pages`) has no `.gz` beside it: the server compresses the response,
         // so it is measured compressed like a prerendered page instead of raw.
         let page_gz: Option<Vec<u8>> = binary.get(&format!("{}.gz", p.file)).cloned().or_else(|| {
-            p.file.starts_with("_server/").then(|| cached_bytes(&root, "gz", p.html.as_bytes(), || Ok(gzip::gzip(p.html.as_bytes(), 15))).unwrap_or_else(|_| gzip::gzip(p.html.as_bytes(), 15)))
+            p.file.starts_with("_server/").then(|| cached_codec(&root, "gz", p.html.as_bytes(), || Ok(gzip::gzip(p.html.as_bytes(), 15))).unwrap_or_else(|_| gzip::gzip(p.html.as_bytes(), 15)))
         });
         report.push(ReportRow {
             route: p.route.clone(),
