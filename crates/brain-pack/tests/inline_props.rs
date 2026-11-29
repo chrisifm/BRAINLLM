@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 const FEED: &str = r#"<meta seo title={`Feed ${props.id}`} description="One feed">
 <script>
 export async function paths() { return [{ id: 'a' }, { id: 'b' }] }
-export async function load(ctx) { return { id: ctx.params.id, note: '</script><b>x</b>' } }
+export async function load(ctx) { return { id: ctx.params.id, note: '<' + '/script><b>x</b>' } }
 </script>
 <main><h1>Feed {props.id}</h1><p>{props.note}</p><output>{online() ? 'on' : 'off'}</output></main>"#;
 
