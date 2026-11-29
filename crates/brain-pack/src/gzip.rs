@@ -73,11 +73,13 @@ struct Matcher<'a> {
     head: Vec<i32>,
     prev: Vec<i32>,
     max_chain: usize,
+    /// A match this long ends the chain walk early (zlib's `nice_length`); MAX_MATCH keeps the exhaustive search.
+    nice: usize,
 }
 
 impl<'a> Matcher<'a> {
     fn new(data: &'a [u8], max_chain: usize) -> Matcher<'a> {
-        Matcher { data, head: vec![-1; 1 << 15], prev: vec![-1; data.len()], max_chain }
+        Matcher { data, head: vec![-1; 1 << 15], prev: vec![-1; data.len()], max_chain, nice: MAX_MATCH }
     }
     fn hash(&self, i: usize) -> usize {
         let d = self.data;
@@ -121,7 +123,7 @@ impl<'a> Matcher<'a> {
                     // every length between the previous best and this one is reachable at this (shorter) distance
                     out.push((l as u16, dist as u16));
                     best = l;
-                    if l == max {
+                    if l == max || l >= self.nice {
                         break;
                     }
                 }
@@ -134,7 +136,13 @@ impl<'a> Matcher<'a> {
 
 /// Greedy-with-lazy-evaluation parse (zlib level 9 style).
 fn lazy_parse(data: &[u8]) -> Vec<Sym> {
-    let mut m = Matcher::new(data, 4096);
+    lazy_parse_with(data, 4096, MAX_MATCH)
+}
+
+/// The lazy parse with a bounded search: `max_chain` candidates per position, stopping at a `nice` match.
+fn lazy_parse_with(data: &[u8], max_chain: usize, nice: usize) -> Vec<Sym> {
+    let mut m = Matcher::new(data, max_chain);
+    m.nice = nice;
     let mut syms = Vec::with_capacity(data.len() / 2);
     let mut buf = Vec::new();
     let mut i = 0;
@@ -466,8 +474,19 @@ pub fn crc32(data: &[u8]) -> u32 {
 
 /// gzip member with no file name and mtime 0 (reproducible builds).
 pub fn gzip(data: &[u8], iterations: u32) -> Vec<u8> {
+    member(data, deflate(data, iterations))
+}
+
+/// `staticOutput.compression:'fast'`: a lazy parse bounded like zlib level 6 (128 candidates, stop at 128 bytes) and no
+/// optimal pass. The exhaustive search took seconds for each large repetitive page (long hash chains on markup).
+pub fn gzip_fast(data: &[u8]) -> Vec<u8> {
+    let body = if data.is_empty() { vec![0x03, 0x00] } else { write_block(&lazy_parse_with(data, 128, 128)) };
+    member(data, body)
+}
+
+fn member(data: &[u8], body: Vec<u8>) -> Vec<u8> {
     let mut out = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 2, 0xff];
-    out.extend(deflate(data, iterations));
+    out.extend(body);
     out.extend_from_slice(&crc32(data).to_le_bytes());
     out.extend_from_slice(&(data.len() as u32).to_le_bytes());
     out
@@ -511,6 +530,20 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn fast_gzip_roundtrips_and_stays_close_on_repetitive_markup() {
+        for s in samples() {
+            let z = gzip_fast(&s);
+            assert_eq!(z, gzip_fast(&s), "deterministic");
+            if let Some(back) = gunzip(&z) {
+                assert_eq!(back, s, "len {}", s.len());
+            }
+        }
+        let page = "<div class=\"card\"><a href=\"/lesson/1\">Lesson</a><p class=\"muted\">Text</p></div>\n".repeat(2000);
+        let (fast, best) = (gzip_fast(page.as_bytes()).len(), gzip(page.as_bytes(), 0).len());
+        assert!(fast <= best + best / 4 && fast < page.len() / 10, "fast {fast} vs lazy {best} of {}", page.len());
     }
 
     #[test]

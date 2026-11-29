@@ -866,6 +866,12 @@ hash per page: a 1442-page site sent an 82 KB header that HTTP/2 clients and pro
 now travel in `<script type="application/json" id="brain-props">` (as SSR pages already did) and the mount reads them
 before clearing the region, so a view has one mount script; `cache::csp_too_large` stops a build whose policy passes
 32 KB.
+Report-phase gzip (2026-11-29): `html_shared` (the tokens sheet and credit, not charged by `budget.viewKB`) measured the
+page without them with a fresh 15-pass gzip on every page, serially and uncached, in either compression mode, while the
+page itself used the mode's codec. It now uses the same codec and cache as the page's `.gz`. The `fast` gzip
+(`gzip::gzip_fast`, key `gz-lazy-c128`) is a lazy parse bounded like zlib level 6 with no optimal pass: one optimal
+pass with an 8192-candidate chain still took seconds per 170 KB page of repetitive markup (3854 files, 581 s on 4
+threads). The default `small` mode keeps its output.
 Large-site build phases (2026-11-29): `cache::rewrite` (public asset URLs, and every output file under `staticOutput`
 relocation) is one pass: an opening byte starts a token that ends at the first closing byte and is looked up whole,
 bounded by the longest key; keys that hold such bytes keep the per-key scan (equivalence test against the old

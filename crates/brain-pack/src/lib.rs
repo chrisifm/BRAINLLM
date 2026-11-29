@@ -2660,9 +2660,9 @@ fn build_inner_with_options(
         .map(|(p, c)| (p, c.as_bytes()))
         .chain(public_bin.iter().filter(|(p, b)| asset_layout.precompressed && compressible(p) && b.len() > 256 && !p.ends_with(".gz")).map(|(p, b)| (p, b.as_slice())))
         .collect();
-    let (gzip_key, gzip_iterations, brotli_key, brotli_quality, zstd_key, zstd_level) = if asset_layout.fast_compression {
-        ("gz-i1", 1, "br-9.1.1-q5-w22", 5, "zst-0.14-l3", 3)
-    } else { ("gz", 15, "br-9.1.1-q11-w22", 11, "zst-0.14-l19", 19) };
+    let (gzip_key, gzip_of, brotli_key, brotli_quality, zstd_key, zstd_level): (&str, fn(&[u8]) -> Vec<u8>, _, _, _, _) = if asset_layout.fast_compression {
+        ("gz-lazy-c128", gzip::gzip_fast, "br-9.1.1-q5-w22", 5, "zst-0.14-l3", 3)
+    } else { ("gz", gzip_smallest, "br-9.1.1-q11-w22", 11, "zst-0.14-l19", 19) };
     let results: std::sync::Mutex<BTreeMap<String, Vec<u8>>> = Default::default();
     let next = std::sync::atomic::AtomicUsize::new(0);
     let compressed = std::sync::atomic::AtomicUsize::new(0);
@@ -2676,7 +2676,7 @@ fn build_inner_with_options(
                 let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let Some((p, c)) = entries.get(i) else { break };
                 brain_metrics::count(brain_metrics::Counter::Compressions, 1);
-                let z = cached_codec(&root, gzip_key, c, || Ok(gzip::gzip(c, gzip_iterations))).unwrap_or_else(|_| gzip::gzip(c, gzip_iterations));
+                let z = cached_codec(&root, gzip_key, c, || Ok(gzip_of(c))).unwrap_or_else(|_| gzip_of(c));
                 let br = cached_codec(&root, brotli_key, c, || if brotli_quality == 11 { brotli::compress(c) } else { brotli::compress_with_quality(c, brotli_quality) });
                 // zstd (Chrome 123+, Firefox 126+): kept only when it beats Brotli, because every client that accepts
                 // zstd also accepts br and servers (Caddy's `precompressed zstd br gzip` included) pick it first
@@ -2730,7 +2730,7 @@ fn build_inner_with_options(
         // A page rendered per request (`_server/pages`) has no `.gz` beside it: the server compresses the response,
         // so it is measured compressed like a prerendered page instead of raw.
         let page_gz: Option<Vec<u8>> = binary.get(&format!("{}.gz", p.file)).cloned().or_else(|| {
-            p.file.starts_with("_server/").then(|| cached_codec(&root, "gz", p.html.as_bytes(), || Ok(gzip::gzip(p.html.as_bytes(), 15))).unwrap_or_else(|_| gzip::gzip(p.html.as_bytes(), 15)))
+            p.file.starts_with("_server/").then(|| cached_codec(&root, gzip_key, p.html.as_bytes(), || Ok(gzip_of(p.html.as_bytes()))).unwrap_or_else(|_| gzip_of(p.html.as_bytes())))
         });
         report.push(ReportRow {
             route: p.route.clone(),
@@ -2741,7 +2741,8 @@ fn build_inner_with_options(
             css_gz,
             html: p.html.len(),
             html_gz: transfer_size(p.html.as_bytes(), page_gz.as_deref()),
-            html_shared: shared_html_size(&p.html, page_gz.as_deref()),
+            // the page without its shared parts goes through the same codec and cache as the page's own .gz
+            html_shared: shared_html_size(&p.html, page_gz.as_deref(), |rest| cached_codec(&root, gzip_key, rest, || Ok(gzip_of(rest))).unwrap_or_else(|_| gzip_of(rest))),
         });
     }
     let mut portable_names = HashSet::new();
@@ -2790,9 +2791,15 @@ fn transfer_size(raw: &[u8], gzip: Option<&[u8]>) -> usize {
     gzip.map_or(raw.len(), |compressed| compressed.len().min(raw.len()))
 }
 
+/// The default precompression: optimal parsing, up to 15 passes (smallest output, slowest).
+fn gzip_smallest(data: &[u8]) -> Vec<u8> {
+    gzip::gzip(data, 15)
+}
+
 /// The bytes of a page a view does not answer for: the framework's optional credit line and the tokens every route
-/// shares, whether the sheet travels in the head or as its own file.
-fn shared_html_size(html: &str, gzip: Option<&[u8]>) -> usize {
+/// shares, whether the sheet travels in the head or as its own file. `budget.viewKB` does not charge them to the view.
+/// `compress` must be the codec that made `gzip`: the difference of two sizes from different codecs is noise.
+fn shared_html_size(html: &str, gzip: Option<&[u8]>, compress: impl Fn(&[u8]) -> Vec<u8>) -> usize {
     let mut rest = html.to_string();
     if let Some((a, b)) = rest.find("<p data-brain-credit").and_then(|a| Some((a, a + rest[a..].find("</p>")? + 4))) {
         rest.replace_range(a..b, "");
@@ -2805,7 +2812,7 @@ fn shared_html_size(html: &str, gzip: Option<&[u8]>) -> usize {
         return 0;
     }
     let whole = transfer_size(html.as_bytes(), gzip);
-    whole.saturating_sub(transfer_size(rest.as_bytes(), gzip.map(|_| gzip::gzip(rest.as_bytes(), 15)).as_deref()))
+    whole.saturating_sub(transfer_size(rest.as_bytes(), gzip.map(|_| compress(rest.as_bytes())).as_deref()))
 }
 
 #[test]
@@ -2813,8 +2820,15 @@ fn shared_page_bytes_are_the_credit_and_the_tokens_sheet() {
     let tokens = "<style>@layer tokens{@font-face{src:url(\"/_b/a.woff2\")}}</style>";
     let credit = "<p data-brain-credit>By</p>";
     let page = format!("<head>{tokens}</head><body><main>view</main>{credit}</body>");
-    assert_eq!(shared_html_size(&page, None), tokens.len() + credit.len());
-    assert_eq!(shared_html_size("<head><style>a{}</style></head><body></body>", None), 0);
+    assert_eq!(shared_html_size(&page, None, gzip::gzip_fast), tokens.len() + credit.len());
+    assert_eq!(shared_html_size("<head><style>a{}</style></head><body></body>", None, gzip::gzip_fast), 0);
+    // with a .gz, both sizes come from the same codec, so the shared part is what it adds compressed
+    let big = format!("<head>{tokens}</head><body><main>{}</main>{credit}</body>", "lesson ".repeat(100));
+    let rest = format!("<head></head><body><main>{}</main></body>", "lesson ".repeat(100));
+    let gz = gzip::gzip_fast(big.as_bytes());
+    let shared = shared_html_size(&big, Some(&gz), gzip::gzip_fast);
+    assert_eq!(shared, gz.len().min(big.len()) - gzip::gzip_fast(rest.as_bytes()).len().min(rest.len()));
+    assert!(shared > 0, "{shared}");
 }
 
 #[test]

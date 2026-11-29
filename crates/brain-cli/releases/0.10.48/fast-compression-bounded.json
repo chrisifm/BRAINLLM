@@ -1,0 +1,14 @@
+{
+  "id": "fast-compression-bounded",
+  "kind": "fix",
+  "title": "Fast compression is fast on large sites, and the page report stops recompressing every page",
+  "why": "A 1518-page static site spent 581 s in the compress phase with compression 'fast': its own gzip still ran an optimal pass, and the report recompressed each page with a 15-pass gzip serially.",
+  "changelog": [
+    "is fast for large sites: its gzip is a bounded lazy parse",
+    "no longer recompresses every page with the 15-pass gzip"
+  ],
+  "guide": "SPEC.md",
+  "affects": [
+    "brain.json"
+  ]
+}

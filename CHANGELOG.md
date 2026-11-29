@@ -9,6 +9,12 @@ Every npm package (`@christianirack/brainllm`, its seven native platform package
 
 ## [Unreleased]
 
+### Fixed
+
+- `staticOutput.compression: 'fast'` is fast for large sites: its gzip is a bounded lazy parse (zlib level 6 style)
+  instead of an optimal pass that took seconds per large page, and the per-page report no longer recompresses every
+  page with the 15-pass gzip, serially and uncached, to measure the shared tokens sheet and credit.
+
 ## [0.10.47] - 2026-11-29
 
 ### Fixed
