@@ -10,7 +10,7 @@ pub(crate) const TABLE: &[(&str, &[&str], &[&str])] = &[
     ("add", &["--props", "--store", "--get", "--post", "--fields", "--policy"], &["--bus", "--key", "--admin-ui", "--blank"]),
     ("check", &[], &[]),
     ("fix", &[], &["--force"]),
-    ("doctor", &["--timeout"], &["--fix", "--force", "--viewer"]),
+    ("doctor", &["--timeout"], &["--fix", "--force", "--viewer", "--no-browser"]),
     ("build", &["--site", "--ext", "--env"], &["--report", "--strict", "--static"]),
     ("run", &["--port", "--host", "--base", "--inspect-port", "--env"], &["--mock", "--profile", "--no-inspect", "--no-trace", "--backend"]),
     ("dev", &["--port", "--host", "--base", "--inspect-port", "--env"], &["--mock", "--profile", "--no-inspect", "--no-trace", "--backend"]),

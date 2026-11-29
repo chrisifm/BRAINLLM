@@ -73,6 +73,10 @@ Policy grants: `public` `owner` `owner.<ref>` `org` `org.<role>` `org.own` `<rol
 
 ## Added by release
 
+### 0.10.45
+
+- brain doctor --no-browser for parallel validation (`SPEC.md`)
+
 ### 0.10.0
 
 - List and compound aggregate dimensions (`docs/backend/aggregates.md`)
