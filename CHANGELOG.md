@@ -9,6 +9,8 @@ Every npm package (`@christianirack/brainllm`, its seven native platform package
 
 ## [Unreleased]
 
+## [0.10.47] - 2026-11-29
+
 ### Fixed
 
 - A large static site no longer serves empty pages over HTTP/2: each prerendered page that mounted on load put its
