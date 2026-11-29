@@ -1,0 +1,17 @@
+{
+  "id": "starter-brain-icons",
+  "kind": "change",
+  "title": "Starter icons are an outline brain",
+  "why": "New apps and apps that still carry the earlier starter favicon, app icons or Open Graph image get the brain set; icons the app replaced are never touched.",
+  "changelog": [
+    "The starter icon set is an outline brain on the accent tile"
+  ],
+  "guide": "SPEC.md",
+  "codemod": "starter-icons",
+  "affects": [
+    "public/favicon.svg",
+    "public/icon-192.png",
+    "public/icon-512.png",
+    "public/og.png"
+  ]
+}

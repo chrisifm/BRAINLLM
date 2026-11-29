@@ -15,6 +15,7 @@ pub const CODEMODS: &[(&str, &str)] = &[
     ("package-pin", "set the @christianirack/brainllm pin in package.json to the target version (revision-checked)"),
     ("record-version", "record the target version as \"brainVersion\" in brain.json"),
     ("brain-fix", "apply every exact edit `brain fix` offers for the new diagnostics"),
+    ("starter-icons", "replace public/favicon.svg, icon-192.png, icon-512.png and og.png with the current starter set where they are still an earlier starter default (and add a missing icon); never the app's own"),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]

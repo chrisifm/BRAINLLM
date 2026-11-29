@@ -48,6 +48,12 @@ Every npm package (`@christianirack/brainllm`, its seven native platform package
   page navigations, so a view that wrote its state to the URL on mount re-mounted itself about 30 times a second (and a
   server redirect was loaded twice). The same URL navigated more than 10 times in a second now stops and reports B0919.
 
+### Changed
+
+- The starter icon set is an outline brain on the accent tile instead of the letter b: `brain new` writes it, and
+  `brain upgrade --apply` swaps `public/favicon.svg`, `icon-192.png`, `icon-512.png` and `og.png` only where they are
+  still the earlier starter default (an app's own icons stay), adding a missing icon when the app declares none.
+
 ### Added
 
 - `brain doctor --no-browser` runs every gate except the browser tests and leak watch, so several agents can
@@ -58,6 +64,10 @@ Every npm package (`@christianirack/brainllm`, its seven native platform package
 - The release workflow waits until npm serves the exact version, its tarballs and `latest` before the registry smoke
   test and the GitHub Release agreement check, instead of failing and needing a manual rerun.
 - AGENTS.md states that builds and tests run on GitHub CI; contributors run only the text checks locally.
+
+### Upgrading
+
+- Run `brain upgrade --apply` to get the brain starter icons; icons you replaced are reported as kept.
 
 ## [0.10.44] - 2026-11-22
 

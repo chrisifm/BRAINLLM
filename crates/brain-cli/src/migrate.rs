@@ -114,6 +114,48 @@ pub fn with_brain_version(src: &str, to: &str) -> Result<String, String> {
     Ok(out)
 }
 
+/// `starter-icons`: a starter file still byte-equal to an earlier default becomes the current one; an icon the app does
+/// not have is added unless it declares its own (`public/favicon.ico` or another `rel="icon"` in app.brain); anything
+/// else is the app's own and stays.
+fn starter_icons(root: &Path, apply: bool, before_write: &mut dyn FnMut(&Path, &str)) -> Result<Value, String> {
+    use crate::icons;
+    let head = fs::read_to_string(root.join("app.brain")).unwrap_or_default();
+    let own_icon = root.join("public/favicon.ico").exists() || (head.contains("rel=\"icon\"") && !head.contains("/favicon.svg"));
+    let set: [(&str, Vec<u8>, Vec<u8>, bool); 4] = [
+        ("public/favicon.svg", icons::FAVICON_SVG.as_bytes().to_vec(), icons::LEGACY_FAVICON_SVG.as_bytes().to_vec(), true),
+        ("public/icon-192.png", icons::icon(192), icons::legacy_icon(192), true),
+        ("public/icon-512.png", icons::icon(512), icons::legacy_icon(512), true),
+        ("public/og.png", icons::og(), icons::legacy_og(), false),
+    ];
+    let (mut files, mut kept) = (vec![], vec![]);
+    for (rel, current, legacy, add) in set {
+        let path = root.join(rel);
+        let write = match fs::read(&path) {
+            Ok(now) if now == current => false,
+            Ok(now) if now == legacy => {
+                if apply && rel.ends_with(".svg") {
+                    before_write(&path, &String::from_utf8_lossy(&now)); // the PNGs it replaces are rebuilt by legacy_*
+                }
+                true
+            }
+            Ok(_) => {
+                kept.push(rel);
+                false
+            }
+            Err(_) => add && !own_icon,
+        };
+        if write {
+            if apply {
+                fs::create_dir_all(path.parent().unwrap_or(root)).map_err(|e| e.to_string())?;
+                fs::write(&path, &current).map_err(|e| format!("{rel}: {e}"))?;
+            }
+            files.push(rel);
+        }
+    }
+    let status = if files.is_empty() { "up-to-date" } else if apply { "applied" } else { "planned" };
+    Ok(json!({"id": "starter-icons", "description": releases::CODEMODS[3].1, "status": status, "files": files, "kept": kept}))
+}
+
 fn loc(file: &str, line: usize) -> Value {
     if line == 0 { json!({"file": file}) } else { json!({"file": file, "line": line}) }
 }
@@ -180,6 +222,10 @@ pub fn run_with(root: &Path, opts: &Options, before_write: &mut dyn FnMut(&Path,
         Err(_) => json!({"id": "record-version", "description": releases::CODEMODS[1].1, "status": "skipped", "reason": "no brain.json"}),
     };
     codemods.push(record);
+
+    if entries.iter().any(|(_, e)| e.codemod.as_deref() == Some("starter-icons")) {
+        codemods.push(starter_icons(&root, opts.apply, before_write)?);
+    }
 
     let mut fixed = json!(null);
     if !fix_codes.is_empty() {
@@ -496,6 +542,35 @@ mod tests {
         let again = run(&d, &Options { from: None, to: Some("0.6.0".into()), apply: false, doctor: false }).unwrap();
         assert_eq!(again["releases"], json!([]), "nothing left between 0.6.0 and 0.6.0");
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn starter_icons_replace_only_untouched_defaults_and_add_missing_icons() {
+        let d = app("icons", "0.10.44");
+        fs::create_dir_all(d.join("public")).unwrap();
+        fs::write(d.join("public/favicon.svg"), crate::icons::LEGACY_FAVICON_SVG).unwrap();
+        fs::write(d.join("public/icon-192.png"), crate::icons::legacy_icon(192)).unwrap();
+        fs::write(d.join("public/icon-512.png"), b"\x89PNG the app's own icon").unwrap();
+        let opts = |apply| Options { from: None, to: Some("0.10.45".into()), apply, doctor: false };
+        let entry = |r: &Value| r["codemods"].as_array().unwrap().iter().find(|c| c["id"] == "starter-icons").cloned().expect("starter-icons");
+        let planned = entry(&run(&d, &opts(false)).unwrap());
+        assert_eq!(planned["status"], "planned");
+        assert_eq!(planned["files"], json!(["public/favicon.svg", "public/icon-192.png"]));
+        assert_eq!(planned["kept"], json!(["public/icon-512.png"]));
+        assert_eq!(fs::read_to_string(d.join("public/favicon.svg")).unwrap(), crate::icons::LEGACY_FAVICON_SVG, "a dry run writes nothing");
+        let applied = entry(&run(&d, &opts(true)).unwrap());
+        assert_eq!(applied["status"], "applied");
+        assert_eq!(fs::read_to_string(d.join("public/favicon.svg")).unwrap(), crate::icons::FAVICON_SVG);
+        assert_eq!(fs::read(d.join("public/icon-192.png")).unwrap(), crate::icons::icon(192));
+        assert_eq!(fs::read(d.join("public/icon-512.png")).unwrap(), b"\x89PNG the app's own icon", "the app's own icon stays");
+        assert!(!d.join("public/og.png").exists(), "a missing Open Graph image is not invented");
+        // an app without icons gets the set, unless it declares its own
+        let bare = app("icons-bare", "0.10.44");
+        assert_eq!(entry(&run(&bare, &opts(false)).unwrap())["files"], json!(["public/favicon.svg", "public/icon-192.png", "public/icon-512.png"]));
+        fs::write(bare.join("app.brain"), "<head><link rel=\"icon\" href=\"/brand.png\"></head>\n").unwrap();
+        assert_eq!(entry(&run(&bare, &opts(false)).unwrap())["status"], "up-to-date");
+        let _ = fs::remove_dir_all(&d);
+        let _ = fs::remove_dir_all(&bare);
     }
 
     #[test]
