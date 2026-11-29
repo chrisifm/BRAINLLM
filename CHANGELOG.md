@@ -9,6 +9,8 @@ Every npm package (`@christianirack/brainllm`, its seven native platform package
 
 ## [Unreleased]
 
+## [0.10.46] - 2026-11-29
+
 ### Fixed
 
 - The static prerender no longer has one 120 s limit for the whole run, which stopped large sites whose views all
