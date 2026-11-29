@@ -853,6 +853,12 @@ An uninitialized cohort fails the release gate until a complete reference is rev
 ## 22. Modern router, loading and services features (fixed 2026-10-13)
 
 RPC authorization boundary (documented 2026-11-04): `rpc()` prepares authoritative identity and calls the function directly; page guards/middleware are not inherited. Each function authorizes ctx.user and native resource policy independently.
+History API writes (2026-11-29): a Navigation API `navigate` event with `destination.sameDocument` that is not a
+traverse or a hash change comes from `history.pushState`/`replaceState` (app code, `urlState`, the redirect bookkeeping
+in `load`); the router lets it commit untouched and runs `__brainURLRestore` in a microtask, so urlState cells follow.
+Before, it loaded the view, and a view that wrote its state to the URL on mount re-mounted itself ~30 times a second.
+Back/forward between router entries (traverse) still loads. A brake intercepts the 11th load of the same URL within one
+second with an empty handler and reports B0919 once per router.
 Popup document policy (2026-11-04): `router()` captures whether the initial document head has the Google or Apple
 sign-in opt-in (`content="1"`). After parsing a navigation response, before disposing or swapping the view, a change
 in that opt-in triggers a full navigation in both the Navigation API and History paths. This also covers redirected,

@@ -329,6 +329,47 @@ test('QA #124: a reload navigation is never intercepted (the chunk-missing reloa
   delete globalThis.navigation
 })
 
+test('history.replaceState/pushState in the same document only change the address, never reload the view', async () => {
+  globalThis.location = new URL('http://x.test/a')
+  let h
+  globalThis.navigation = { currentEntry: { url: 'http://x.test/a' }, addEventListener: (t, f) => (h = f), removeEventListener() {}, navigate() {} }
+  const r = router({ parse, hard: u => assert.fail('hard ' + u) })
+  let intercepted = 0, restored = 0
+  globalThis.__brainURLRestore = () => restored++
+  for (const navigationType of ['replace', 'push'])
+    for (const url of ['http://x.test/a?p=1', 'http://x.test/a?p=1', 'http://x.test/other']) // free key, same URL again, another path
+      h({ canIntercept: true, navigationType, destination: { url, sameDocument: true }, intercept: () => intercepted++ })
+  await new Promise(queueMicrotask)
+  assert.equal(intercepted, 0) // a view that writes its state on mount no longer re-mounts itself in a loop
+  assert.equal(restored, 6) // urlState cells still follow the committed URL
+  h({ canIntercept: true, navigationType: 'traverse', destination: { url: 'http://x.test/b', sameDocument: true }, intercept: () => intercepted++ })
+  assert.equal(intercepted, 1) // back/forward between router entries still loads the view
+  delete globalThis.__brainURLRestore
+  r.stop()
+  delete globalThis.navigation
+})
+
+test('B0919: the same URL navigated more than 10 times in a second stops reloading and is reported once', async () => {
+  globalThis.location = new URL('http://x.test/a')
+  let h
+  globalThis.navigation = { currentEntry: { url: 'http://x.test/a' }, addEventListener: (t, f) => (h = f), removeEventListener() {}, navigate() {} }
+  page()
+  const reported = [], real = globalThis.reportError
+  globalThis.reportError = e => reported.push(e)
+  const r = router({ parse, hard: u => assert.fail('hard ' + u) })
+  const opts = []
+  for (let i = 0; i < 14; i++) h({ canIntercept: true, navigationType: 'push', destination: { url: 'http://x.test/b' }, intercept: o => opts.push(o) })
+  assert.equal(opts.length, 14) // every navigation is still intercepted (no full load) …
+  assert.equal(opts.filter(o => o.scroll === 'manual').length, 4) // … but from the 11th on the handler loads nothing
+  assert.equal(reported.length, 1)
+  assert.equal(reported[0].code, 'B0919')
+  assert.match(reported[0].fix, /history\.replaceState|urlState/)
+  if (real === undefined) delete globalThis.reportError
+  else globalThis.reportError = real
+  r.stop()
+  delete globalThis.navigation
+})
+
 test('BUILD #177: a recreated region script carries the current page nonce, not the one it came with', async () => {
   hist()
   const { m } = page()

@@ -278,6 +278,7 @@ become async functions. Their native bridge bounds pending work, deadlines, byte
 Public navigable state: `urlState('overview', {key:'tab'})`; selections and native Dialog integrate with query history: a top-level `sig` bound to `<select>`, `<Select>` or `<Tabs>` is kept in the URL as `?ui.<hash>.<name>`; `data-url-state="off"` on that element keeps it private.
 `{key:'tab', values:['overview','details']}` limits it: an unknown query value reads as the first allowed value; `<Tabs>`
 with an unknown value selects its first tab.
+`history.replaceState`/`pushState` in the same document only change the address: the router never reloads the view for them, so free query keys (`?p=…`) can be written on mount. The same URL navigated more than 10 times in a second is a loop: the router stops reloading it and reports B0919.
 Preserve unrelated query parameters; never serialize credentials or private form input. Use distinct keys in repeated UI.
 Structured local cache: `database('navigation', {namespace:'my-app',build:'v1'})` supports get/put/batch/scan/prune/close
 with native IndexedDB, quotas, expiry and atomic batches. `storage()` and `cookie()` are small public preferences.

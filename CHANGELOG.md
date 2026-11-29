@@ -44,6 +44,9 @@ Every npm package (`@christianirack/brainllm`, its seven native platform package
   `load failed` and `NODE_INTERNAL_ERROR`.
 - `brain run` and `brain start` recognize a previous brain of the same project whose working directory a deploy
   removed (Linux reports it as `<path> (deleted)`), so it is stopped instead of blocking the port.
+- `history.replaceState`/`pushState` in the same document no longer reload the view: the client router took them for
+  page navigations, so a view that wrote its state to the URL on mount re-mounted itself about 30 times a second (and a
+  server redirect was loaded twice). The same URL navigated more than 10 times in a second now stops and reports B0919.
 
 ### Added
 

@@ -316,15 +316,36 @@ export function router(o = {}) {
     }
   }
 
+  // Brake: the same URL loaded more than 10 times in a second is a loop (a view whose mount navigates again), not a
+  // person; the address still changes but the view stays, once reported as B0919, so the tab does not burn a CPU.
+  let burst = { url: '', n: 0, t: 0 }, braked = false
+  const looping = u => {
+    const now = Date.now()
+    if (u !== burst.url || now - burst.t > 1000) burst = { url: u, n: 0, t: now }
+    if (++burst.n <= 10) return false
+    if (!braked) {
+      braked = true
+      const fix = 'a view navigates again while it mounts; write URL-only state with history.replaceState or urlState(), which never reload the view, and navigate only on user action'
+      const err = Object.assign(new Error(`navigation loop on ${new URL(u, location.href).pathname}: the router stopped reloading it; ${fix}`), { code: 'B0919', fix })
+      G.reportError ? G.reportError(err) : console.error(err)
+    }
+    return true
+  }
+
   const nav = G.navigation
   if (nav && nav.addEventListener) {
     const h = e => {
       if (through && e.destination.url === through) return void (through = null)
       if (e.navigationType === 'reload') return // a reload is always a real full load (e.g. after a deploy deleted a chunk)
+      // history.pushState/replaceState (app code, urlState, the redirect bookkeeping in load) only changes the address:
+      // never a view load. Taking it as a page navigation re-mounted the view, and a view that writes its state to the
+      // URL on mount looped ~30 times a second. urlState cells follow the new URL once it has committed.
+      if (e.destination.sameDocument && e.navigationType !== 'traverse' && !e.hashChange) return void queueMicrotask(() => G.__brainURLRestore?.())
       if (!e.canIntercept || e.hashChange || e.downloadRequest || e.formData || externalLink(e.sourceElement) || !same(e.destination.url)) return
       if (e.cancelable && !leave()) return e.preventDefault()
       const to = e.destination.url, from = nav.currentEntry?.url
       if (G.__brainURLOnly?.(from || location.href, to)) return e.intercept({ focusReset: 'manual', handler: () => G.__brainURLRestore?.() })
+      if (looping(to)) return e.intercept({ focusReset: 'manual', scroll: 'manual', handler() {} })
       const shown = u => load(u).then(ok => ok && landed(u)) // the browser restores scroll; focus is ours (it would reset to body)
       if (!gs.length) return e.intercept({ focusReset: 'manual', handler: () => shown(to) })
       let g
