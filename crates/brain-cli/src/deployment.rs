@@ -318,7 +318,7 @@ pub fn preview(root: &Path, target: &str, options: &Value) -> Result<Value, Stri
             let key = nginx_path(options, "certificateKey")?;
             let proxy = |upstream: u64| {
                 format!(
-                    "        proxy_pass http://127.0.0.1:{upstream};\n        proxy_http_version 1.1;\n        proxy_set_header Host {host};\n        proxy_set_header X-Forwarded-Host {host};\n        proxy_set_header X-Forwarded-Proto https;\n        proxy_set_header X-Forwarded-For $remote_addr;\n        proxy_set_header Forwarded \"\";\n        proxy_set_header Connection \"\";\n        proxy_connect_timeout 5s;\n        proxy_send_timeout 15s;\n        proxy_read_timeout 35s;\n        proxy_cache off;\n        proxy_next_upstream off;\n"
+                    "        proxy_pass http://127.0.0.1:{upstream};\n        proxy_http_version 1.1;\n        proxy_set_header Host {host};\n        proxy_set_header X-Forwarded-Host {host};\n        proxy_set_header X-Forwarded-Proto https;\n        proxy_set_header X-Forwarded-For $remote_addr;\n        proxy_set_header Forwarded \"\";\n        proxy_set_header Connection \"\";\n        proxy_connect_timeout 5s;\n        proxy_send_timeout 15s;\n        proxy_read_timeout 35s;\n        proxy_buffer_size 16k;\n        proxy_buffers 8 16k;\n        proxy_cache off;\n        proxy_next_upstream off;\n"
                 )
             };
             let (maps, mut routes) = match endpoint.as_deref() {
@@ -650,6 +650,22 @@ mod tests {
             )
             .is_err()
         );
+    }
+    #[test]
+    fn nginx_proxy_locations_buffer_a_full_response_head() {
+        // A page head with its CSP, cookies and preload `link` passed nginx's 4k default and became a 502
+        // ("upstream sent too big header"); every proxied HTTP location gets room for it.
+        let app = App::new();
+        for topology in ["static", "node", "rust-static", "rust-node"] {
+            let result = preview(&app.0, "nginx", &nginx_options(topology)).unwrap();
+            let source = result["operations"][0]["content"].as_str().unwrap();
+            let blocks: Vec<&str> = source.split("    location ").skip(1).filter(|b| b.contains("proxy_pass http://")).collect();
+            assert!(!blocks.is_empty(), "{topology}: {source}");
+            for block in blocks {
+                let block = block.split_once("\n    }").map_or(block, |(b, _)| b);
+                assert!(block.contains("        proxy_buffer_size 16k;\n") && block.contains("        proxy_buffers 8 16k;\n"), "{topology}: {block}");
+            }
+        }
     }
     fn native(app: &App, base: &str) {
         std::fs::write(app.0.join("brain.json"), json!({"base":base,"backend":{"origins":["https://example.test","https://second.example.test"],"sockets":{"allowedOrigins":["https://example.test","https://second.example.test"]}}}).to_string()).unwrap();

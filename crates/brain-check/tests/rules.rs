@@ -397,6 +397,47 @@ fn fx_starting_browser_only_work_during_ssr() {
 }
 
 #[test]
+fn fx_reading_browser_globals_during_ssr() {
+    let b0136 = |src: &str| {
+        let c = brain_parse::parse(src, Path::new("comp/prefs.brain")).unwrap();
+        brain_check::check(&c, &Ctx::default()).into_iter().filter(|d| d.code == "B0136").collect::<Vec<_>>()
+    };
+    // B0136: a browser-only global read as the top-level fx runs throws while the page renders on the server
+    for (bad, name) in [
+        ("<script>\n  let theme = sig('light')\n  fx(() => { const saved = localStorage.getItem('theme'); if (saved) theme = saved })\n</script>\n<p>{theme}</p>\n", "localStorage"),
+        ("<script>\n  let n = sig(0)\n  fx(() => { sessionStorage.setItem('n', String(n)) })\n</script>\n<p>{n}</p>\n", "sessionStorage"),
+        ("<script>\n  let dark = sig(false)\n  fx(() => { dark = matchMedia('(prefers-color-scheme: dark)').matches })\n</script>\n<p>{dark}</p>\n", "matchMedia"),
+        ("<script>\n  let n = sig(0)\n  const tick = () => { n = n + 1 }\n  fx(() => { const id = requestAnimationFrame(tick); return () => cancelAnimationFrame(id) })\n</script>\n<p>{n}</p>\n", "requestAnimationFrame"),
+        ("<script>\n  let seen = sig(false)\n  fx(() => { if (localStorage.getItem('seen')) seen = true })\n</script>\n<p>{seen}</p>\n", "localStorage"),
+        ("<script>\n  let wide = sig(false)\n  fx(() => { wide = window.matchMedia('(min-width: 800px)').matches })\n</script>\n<p>{wide}</p>\n", "window.matchMedia"),
+        ("<script>\n  let box = ref()\n  let shown = sig(false)\n  fx(() => { const io = new IntersectionObserver((e) => { shown = e[0].isIntersecting }); return () => io.disconnect() })\n</script>\n<p bind:ref={box}>{shown}</p>\n", "IntersectionObserver"),
+        ("<script>\n  let y = sig(0)\n  fx(() => y = scrollY)\n</script>\n<p>{y}</p>\n", "scrollY"),
+    ] {
+        let d = b0136(bad);
+        assert_eq!(d.len(), 1, "{bad}: {d:?}");
+        assert!(d[0].msg.contains(&format!("`{name}`")), "{bad}: {d:?}");
+        assert!(d[0].fix.contains("mounted") && d[0].fix.contains("typeof"), "{d:?}");
+        assert_eq!(d[0].level, brain_parse::Severity::Warning, "{d:?}");
+    }
+    // Not at once (callback, branch, after an early return, inside try), guarded, optional, local or client-only
+    for ok in [
+        "<script>\n  let n = sig(0)\n  mounted(() => { n = Number(localStorage.getItem('n') || 0) })\n</script>\n<p>{n}</p>\n",
+        "<script>\n  let n = sig(0)\n  fx(() => { const save = () => localStorage.setItem('n', String(n)); addEventListener('pagehide', save); return () => removeEventListener('pagehide', save) })\n</script>\n<p>{n}</p>\n",
+        "<script>\n  let open = sig(false)\n  fx(() => { if (open) localStorage.setItem('open', '1') })\n</script>\n<p>{open}</p>\n",
+        "<script>\n  let open = sig(false)\n  fx(() => { if (!open) return; const h = requestAnimationFrame(() => { open = true }); return () => cancelAnimationFrame(h) })\n</script>\n<p>{open}</p>\n",
+        "<script>\n  let n = sig(0)\n  fx(() => { try { localStorage.setItem('n', String(n)) } catch (e) { log(e) } })\n</script>\n<p>{n}</p>\n",
+        "<script>\n  let n = sig(0)\n  fx(() => { if (typeof localStorage === 'undefined') return; localStorage.setItem('n', String(n)) })\n</script>\n<p>{n}</p>\n",
+        "<script>\n  const browser = typeof window !== 'undefined'\n  let n = sig(0)\n  fx(() => { sessionStorage.setItem('n', String(n)) })\n</script>\n<p>{n} {browser}</p>\n",
+        "<script>\n  let n = sig(0)\n  fx(() => { n = Number(globalThis.localStorage?.getItem('n') || 0) })\n</script>\n<p>{n}</p>\n",
+        "<script>\n  let wide = sig(false)\n  fx(() => { wide = globalThis.matchMedia ? matchMedia('(min-width: 800px)').matches : false })\n</script>\n<p>{wide}</p>\n",
+        "<script>\n  let location = sig('home')\n  fx(() => { log(location) })\n</script>\n<p>{location}</p>\n",
+        "<meta client height=\"320px\">\n<script>\n  let n = sig(0)\n  fx(() => { n = Number(localStorage.getItem('n') || 0) })\n</script>\n<p>{n}</p>\n",
+    ] {
+        assert!(b0136(ok).is_empty(), "{ok}: {:?}", b0136(ok));
+    }
+}
+
+#[test]
 fn view_reading_props_without_load() {
     let b0137 = |path: &str, src: &str| {
         let c = brain_parse::parse(src, Path::new(path)).unwrap();

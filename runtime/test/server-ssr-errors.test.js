@@ -39,6 +39,9 @@ export default function Faq() { return [tpl('<h1>Home</h1>')(), Landing()] }
 w('_server/busy.mjs', `export async function load(ctx) {
   if (ctx.query.kind === 'limited') throw Object.assign(new Error('rate limited for now'), { status: 429, retryAfter: 2 })
   if (ctx.query.kind === 'plain') throw { reason: 'private detail' }
+  if (ctx.query.kind === 'missing') throw { status: 404, message: 'No such item', public: true }
+  if (ctx.query.kind === 'removed') throw { status: 410 }
+  if (ctx.query.kind === 'denied') throw { status: 403, message: 'private policy detail' }
   if (ctx.query.kind === 'broken') throw new Error('a real defect')
   throw Object.assign(new Error('backend restarting'), { status: 503, retryAfter: 3 })
 }`)
@@ -129,6 +132,26 @@ test('load that throws a plain object: the log names the kind of value, never th
   assert.equal(l.thrown, 'object')
   assert.match(l.fix, /non-Error value \(object\)/)
   assert.ok(!JSON.stringify(l).includes('private detail'))
+})
+
+test('load that throws the documented plain 404 answers like notFound(): no internal error, no "throw an Error" fix', async () => {
+  logs.length = 0
+  const missing = await fetch(base + '/busy?kind=missing', { headers: { 'x-request-id': 'req-d1', accept: 'text/html' } })
+  assert.equal(missing.status, 404)
+  await missing.text()
+  const removed = await fetch(base + '/busy?kind=removed', { headers: { 'x-request-id': 'req-d2', accept: 'text/html' } })
+  assert.equal(removed.status, 410)
+  await removed.text()
+  const denied = await fetch(base + '/busy?kind=denied', { headers: { 'x-request-id': 'req-d3', accept: 'text/html' } })
+  assert.equal(denied.status, 403)
+  await denied.text()
+  for (const rid of ['req-d1', 'req-d2', 'req-d3']) {
+    const mine = logs.filter(l => l.rid === rid)
+    assert.ok(mine.every(l => l.level === 'info' && l.code === undefined && l.fix === undefined && l.stack === undefined), JSON.stringify(mine))
+    assert.ok(!mine.some(l => l.msg === 'load failed'), JSON.stringify(mine))
+  }
+  assert.ok(logs.some(l => l.rid === 'req-d3' && l.msg === 'load answered a deliberate status' && l.status === 403))
+  assert.ok(!JSON.stringify(logs).includes('private policy detail'))
 })
 
 // node:test treats an unhandled rejection in its own process as a test failure, so the server runs in a child process

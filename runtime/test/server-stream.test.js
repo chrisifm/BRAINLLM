@@ -16,7 +16,7 @@ copyFileSync(join(here, '../brain.js'), join(dist, '_b/brain.js'))
 mkdirSync(join(dist, '_server'), { recursive: true })
 copyFileSync(join(here, '../shim/dom.js'), join(dist, '_server/dom.js'))
 w('_b/v.js', `import { tpl } from '/_b/brain.js'\nexport default function V(p) { return tpl('<h1>' + p.msg + '</h1>')() }\n`)
-w('_server/v.server.mjs', `export const seo = () => ({ title: 'Streamed' })\nexport async function load(ctx) {\n  await new Promise(r => (globalThis.__release = r))\n  if (ctx.query.go) return { redirect: '/elsewhere' }\n  if (ctx.query.fail) throw new Error('db down')\n  return { msg: 'loaded' }\n}\n`)
+w('_server/v.server.mjs', `export const seo = () => ({ title: 'Streamed' })\nexport async function load(ctx) {\n  await new Promise(r => (globalThis.__release = r))\n  if (ctx.query.go) return { redirect: '/elsewhere' }\n  if (ctx.query.fail) throw new Error('db down')\n  if (ctx.query.missing) throw { status: 404, message: 'No such item', public: true }\n  return { msg: 'loaded' }\n}\n`)
 // load() that settles at once: the held head lets it answer its real status (F7b)
 w('_server/q.server.mjs', `export const seo = () => ({ title: 'Quick' })\nexport async function load(ctx) {\n  if (ctx.query.nf) throw { notFound: true, status: 404 }\n  if (ctx.query.nfr) return { notFound: true, status: 404 }\n  if (ctx.query.go) throw { redirect: '/elsewhere', status: 303 }\n  if (ctx.query.deny) throw { status: 403 }\n  if (ctx.query.fail) throw new Error('db down')\n  return { msg: 'quick' }\n}\n`)
 w('_b/ld.js', `import { tpl } from '/_b/brain.js'\nexport default function L() { return tpl('<p aria-label="Loading" class="ld">Loading…</p>')() }\n`)
@@ -115,6 +115,15 @@ test('a redirect or a failure after the head went out: location.replace / inline
   r = await p
   assert.match(r.body, /<p role="alert" class="brain-fallback">Something went wrong\. Reference: [\w-]+<\/p>/)
   assert.ok(logs.includes('load failed (streamed)'))
+  // the documented plain 404 that arrives late is the not-found notice, not a failure
+  const failures = logs.filter(m => m === 'load failed (streamed)').length
+  globalThis.__release = null
+  p = req('/s?missing=1')
+  await late()
+  globalThis.__release()
+  r = await p
+  assert.match(r.body, /<p role="alert" class="brain-fallback">Page not found\.<\/p>/)
+  assert.equal(logs.filter(m => m === 'load failed (streamed)').length, failures)
 })
 
 test("a streamed route with an _error.brain renders it inside the region when load() fails", async () => {

@@ -643,6 +643,173 @@ fn root_ident(e: &Expr) -> Option<&Ident> {
     }
 }
 
+/// Browser globals a page render on the server does not have (B0136). The SSR DOM shim installs only `window`,
+/// `document`, `Event`, `MouseEvent` and `MutationObserver` (runtime/shim/dom.js `install`), so these throw a
+/// ReferenceError there; `navigator` exists in Node but holds the server's values, not the visitor's.
+const BROWSER_ONLY_GLOBALS: &[&str] = &[
+    "localStorage", "sessionStorage", "indexedDB", "matchMedia", "getComputedStyle", "requestAnimationFrame",
+    "cancelAnimationFrame", "requestIdleCallback", "cancelIdleCallback", "navigator", "location", "history",
+    "scrollX", "scrollY", "innerWidth", "innerHeight", "devicePixelRatio", "IntersectionObserver", "ResizeObserver",
+    "ReportingObserver",
+];
+
+/// Receivers that reach a global as a member: `window.localStorage`, `globalThis.matchMedia(q)`.
+const BROWSER_RECEIVERS: &[&str] = &["window", "globalThis", "self"];
+
+fn browser_only_global(name: &str) -> bool {
+    BROWSER_ONLY_GLOBALS.contains(&name)
+}
+
+/// `typeof window`, `typeof localStorage`, `typeof globalThis.matchMedia`, `'localStorage' in window`: the component
+/// tells the server and the browser apart on its own, so B0136 leaves its browser globals alone.
+fn is_browser_guard(e: &Expr) -> bool {
+    fn probe(x: &Expr) -> bool {
+        match x.unparen() {
+            Expr::Ident(i) => i.name == "document" || BROWSER_RECEIVERS.contains(&i.name.as_str()) || browser_only_global(&i.name),
+            Expr::Member { obj, prop: MemberProp::Name(p), .. } => {
+                matches!(obj.unparen(), Expr::Ident(r) if BROWSER_RECEIVERS.contains(&r.name.as_str())) && browser_only_global(&p.name)
+            }
+            _ => false,
+        }
+    }
+    match e {
+        Expr::Unary { op: "typeof", arg, .. } => probe(arg),
+        Expr::Binary { op: "in", left, right, .. } => {
+            matches!(left.unparen(), Expr::Str { value, .. } if browser_only_global(value))
+                && matches!(right.unparen(), Expr::Ident(r) if BROWSER_RECEIVERS.contains(&r.name.as_str()))
+        }
+        _ => false,
+    }
+}
+
+/// `window.localStorage` (B0136): a browser-only global read through a receiver, which the server's `window` lacks.
+fn global_member(e: &Expr, skip: &dyn Fn(&str) -> bool) -> Option<(Span, String)> {
+    let Expr::Member { obj, prop: MemberProp::Name(p), optional: false, span } = e.unparen() else { return None };
+    let Expr::Ident(r) = obj.unparen() else { return None };
+    (BROWSER_RECEIVERS.contains(&r.name.as_str()) && !skip(&r.name) && browser_only_global(&p.name)).then(|| (*span, format!("{}.{}", r.name, p.name)))
+}
+
+/// The first browser-only global `e` reads as it is evaluated (B0136). Nested functions run later, the branches of
+/// `?:` and the right side of `&&`/`||`/`??` may not run, `typeof` never throws and an optional call or member
+/// (`globalThis.localStorage?.getItem(k)`) already guards itself. Through a receiver, only a call or a member read
+/// counts (`window.matchMedia(q)`, `window.localStorage.getItem(k)`): a plain `window.innerWidth` is undefined, not a throw.
+fn first_browser_read(e: &Expr, skip: &dyn Fn(&str) -> bool) -> Option<(Span, String)> {
+    match e {
+        Expr::Ident(id) => (browser_only_global(&id.name) && !skip(&id.name)).then(|| (id.span, id.name.clone())),
+        Expr::Func(_) => None,
+        Expr::Unary { op: "typeof", .. } => None,
+        Expr::Unary { arg, .. } | Expr::Update { arg, .. } | Expr::Spread { arg, .. } | Expr::Await { arg, .. } => first_browser_read(arg, skip),
+        Expr::Paren { expr, .. } => first_browser_read(expr, skip),
+        Expr::Binary { op: "&&" | "||" | "??", left, .. } => first_browser_read(left, skip),
+        Expr::Binary { left, right, .. } => first_browser_read(left, skip).or_else(|| first_browser_read(right, skip)),
+        Expr::Assign { target, value, .. } => first_browser_read(value, skip).or_else(|| first_browser_read(target, skip)),
+        Expr::Cond { test, .. } => first_browser_read(test, skip),
+        Expr::Call { callee, args, optional, .. } => {
+            if !*optional && let Some(hit) = global_member(callee, skip) {
+                return Some(hit);
+            }
+            first_browser_read(callee, skip).or_else(|| args.iter().find_map(|a| first_browser_read(a, skip)))
+        }
+        Expr::New { callee, args, .. } => global_member(callee, skip)
+            .or_else(|| first_browser_read(callee, skip))
+            .or_else(|| args.iter().find_map(|a| first_browser_read(a, skip))),
+        Expr::Member { obj, prop, optional, .. } => {
+            if !*optional && let Some(hit) = global_member(obj, skip) {
+                return Some(hit);
+            }
+            first_browser_read(obj, skip).or_else(|| match prop {
+                MemberProp::Computed(p) => first_browser_read(p, skip),
+                MemberProp::Name(_) => None,
+            })
+        }
+        Expr::Template { tag, exprs, .. } => tag
+            .as_deref()
+            .and_then(|t| first_browser_read(t, skip))
+            .or_else(|| exprs.iter().find_map(|x| first_browser_read(x, skip))),
+        Expr::Array { elems, .. } => elems.iter().flatten().find_map(|x| first_browser_read(x, skip)),
+        Expr::Object { props, .. } => props.iter().find_map(|p| match p {
+            ObjProp::KeyValue { value, .. } => first_browser_read(value, skip),
+            ObjProp::Spread { arg, .. } => first_browser_read(arg, skip),
+            _ => None,
+        }),
+        Expr::Seq { exprs, .. } => exprs.iter().find_map(|x| first_browser_read(x, skip)),
+        _ => None,
+    }
+}
+
+/// Whether a statement can leave the function (or loop) early: after it, what follows runs only sometimes.
+fn leaves(s: &Stmt) -> bool {
+    match s {
+        Stmt::Return { .. } | Stmt::Throw { .. } | Stmt::Break { .. } | Stmt::Continue { .. } => true,
+        Stmt::Block { body, .. } => body.iter().any(leaves),
+        Stmt::If { cons, alt, .. } => leaves(cons) || alt.as_deref().is_some_and(leaves),
+        Stmt::ForOf { body, .. } => leaves(body),
+        Stmt::Try { block, handler, finalizer, .. } => {
+            block.iter().any(leaves) || handler.iter().flatten().any(leaves) || finalizer.iter().flatten().any(leaves)
+        }
+        _ => false,
+    }
+}
+
+/// Expressions a function body evaluates at once, in order (B0136): plain statements and `if` tests, up to the
+/// first `return`/`throw` or `if` that may leave early. `if` branches and loops run only sometimes and `try` catches
+/// what fails, so they are skipped. Returns true once something may have left.
+fn immediate_exprs<'s>(stmts: &'s [Stmt], out: &mut Vec<&'s Expr>) -> bool {
+    for s in stmts {
+        match s {
+            Stmt::Expr { expr, .. } => out.push(expr),
+            Stmt::Var(v) => out.extend(v.decls.iter().filter_map(|d| d.init.as_ref())),
+            Stmt::Return { arg, .. } => {
+                out.extend(arg.as_ref());
+                return true;
+            }
+            Stmt::Throw { arg, .. } => {
+                out.push(arg);
+                return true;
+            }
+            Stmt::Block { body, .. } => {
+                if immediate_exprs(body, out) {
+                    return true;
+                }
+            }
+            Stmt::If { test, cons, alt, .. } => {
+                out.push(test);
+                if leaves(cons) || alt.as_deref().is_some_and(leaves) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// The first browser-only global a top-level `fx(() => …)` reads while it runs (B0136), as `(span, name)`.
+/// Names the component declares (top level, the function's parameters and its own `let`/`const`) are not globals.
+fn browser_global_read(body: &Expr, shadowed: &dyn Fn(&str) -> bool) -> Option<(Span, String)> {
+    let Expr::Func(f) = body.unparen() else { return None };
+    let mut locals: Vec<&Ident> = Vec::new();
+    for p in &f.params {
+        p.bound_names(&mut locals);
+    }
+    let mut roots: Vec<&Expr> = Vec::new();
+    match &f.body {
+        FnBody::Expr(e) => roots.push(&**e),
+        FnBody::Block(stmts) => {
+            immediate_exprs(stmts, &mut roots);
+            for s in stmts {
+                if let Stmt::Var(v) = s {
+                    for d in &v.decls {
+                        d.pat.bound_names(&mut locals);
+                    }
+                }
+            }
+        }
+    }
+    let skip = |n: &str| shadowed(n) || locals.iter().any(|l| l.name == n);
+    roots.into_iter().find_map(|r| first_browser_read(r, &skip))
+}
+
 impl<'a> Checker<'a> {
     fn push(&mut self, code: &'static str, span: Span, msg: impl Into<String>, fix: impl Into<String>) {
         self.diags.push(Diag::new(code, &self.c.file, span, msg, fix));
@@ -1397,8 +1564,21 @@ impl<'a> Checker<'a> {
     /// B0136: a top-level `fx` also runs while the page renders on the server. Calling `navigate()` there, or a
     /// `server:` function (directly or through a local function), starts browser-only work during SSR: an awaited
     /// failure nobody catches used to empty the whole response. `mounted()` and event handlers run only in the browser.
+    /// Reading a browser-only global there (`localStorage`, `matchMedia`, `requestAnimationFrame`, …) throws on the
+    /// server and the component renders its fallback; only what runs at once counts (see `browser_global_read`), and a
+    /// component with `<meta client>` or its own `typeof` guard is left alone.
     fn fx_runs_on_server(&mut self, script: &[Stmt]) {
         let server: Vec<String> = script.iter().filter_map(|s| match s { Stmt::Server { func, .. } => func.name.as_ref().map(|n| n.name.clone()), _ => None }).collect();
+        let top = scope::top_bindings(self.c);
+        let mut guarded = self.c.meta.iter().any(|m| m.name == "client");
+        if !guarded {
+            security::walk(script, false, &mut |e, _, _| {
+                if is_browser_guard(e) {
+                    guarded = true;
+                }
+            });
+        }
+        let shadowed = |n: &str| top.contains_key(n);
         let callees = |e: &Expr| {
             let mut out: Vec<String> = Vec::new();
             each_expr(e, &mut |x| {
@@ -1459,7 +1639,17 @@ impl<'a> Checker<'a> {
                     hit = Some((*span, k.name.clone(), Some(inner.clone())));
                 }
             });
-            let Some((span, name, via)) = hit else { continue };
+            let Some((span, name, via)) = hit else {
+                if !guarded && let Some((span, name)) = browser_global_read(body, &shadowed) {
+                    self.push(
+                        "B0136",
+                        span,
+                        format!("this `fx` also runs while the page renders on the server, and it reads `{name}`, which only the browser has: there it throws and the component falls back"),
+                        format!("move it to `mounted(() => {{ … }})` or an event handler, which run only in the browser; an `fx` that must re-run on changes can start with `if (typeof {name} === 'undefined') return`; a value the first render needs comes from load() or a default"),
+                    );
+                }
+                continue;
+            };
             let what = match (&via, name.as_str()) {
                 (Some(inner), _) if inner == "navigate" => format!("`{name}()` calls `navigate()`"),
                 (Some(inner), _) => format!("`{name}()` calls the server function `{inner}()`"),

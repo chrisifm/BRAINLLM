@@ -1,0 +1,16 @@
+{
+  "id": "worker-retries-connection-reset",
+  "kind": "fix",
+  "title": "Queue workers survive a Postgres restart",
+  "why": "Every worker stopped on a connection reset while claiming work and came back only through the process manager; acquisition failures before any SQL now retry.",
+  "changelog": [
+    "retried with backoff within the existing 15-second budget"
+  ],
+  "guide": "docs/INTERNALS.md",
+  "apis": [
+    "brain backend serve"
+  ],
+  "affects": [
+    "server/jobs/**"
+  ]
+}

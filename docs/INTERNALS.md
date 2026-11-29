@@ -115,7 +115,10 @@ COMPILER assigns the next free code there in the same change that emits it, then
   (warning, edit removes it; `form()`'s `f.v.email` is exempt) · B0129 `location.assign|replace('/x')` or
   `location.href = '/x'` with an app path (warning, edit to `navigate('/x')`) · B0124 more than one export in a
   `.jsbrain` (exempt: `types.jsbrain`, which holds one `export const` per type, and `i18n`/`content` data) · B0127 DOM, UI state or a `.brain`
-  import inside a `*.worker.*` module (§35; replaces B0201 there).
+  import inside a `*.worker.*` module (§35; replaces B0201 there). · B0136 (warning, 2026-11-29) a top-level `fx`
+  that calls `navigate()` or a `server:` function, or reads a browser-only global as it runs (`localStorage`,
+  `matchMedia`, `requestAnimationFrame`, `window.matchMedia(…)`; not inside callbacks, `if` branches, after an early
+  `return`, in `try`, with a `typeof` guard or under `<meta client>`): the server render has none of them.
 - B02xx markup: B0201 document/window (warning) · B0202 each without key · B0203 component not imported ·
   B0204 bind without sig · B0205 unknown bind:x · B0206 unknown prop · B0207 missing required prop ·
   B0208 on: without handler · B0209 repeated attribute · B0210 raw HTML without `sanitize` · B0211 `unload` listener ·
@@ -557,7 +560,10 @@ TOOLCHAIN:
 - Module graph → exact `<link rel="modulepreload">` per view and `103 Early Hints` in the server snippet.
   Header selection (2026-11-04) retains styles first within 2048 bytes, then module graph order; HTML and the manifest
   keep the full graph. Node SSR uses the same selection for final Link and optional 103 hints, logs omitted counts
-  once per route, and gives declared font preloads the same priority as styles.
+  once per route, and gives declared font preloads the same priority as styles. The final Link goes on the 200 page
+  only (a redirect, 404 or error page drops it), and the whole response head stays within 3 KiB with CSP and cookies
+  counted, dropping entries from the end first (`fitHead`, 2026-11-29: a redirect with 2 KB of preloads next to a long
+  CSP passed nginx's 4k proxy buffer and became a 502); `brain deploy config nginx` sets `proxy_buffer_size 16k`.
 - Predictive prefetch of the probable next route by the router (links in view while idle, hover/focus first; §19).
 - Streaming SSR: the `<head>` and the layout go out before `load()` finishes.
 - Critical CSS per view inline; the rest deferred. Views without islands = 0 bytes of JS.
@@ -885,7 +891,10 @@ Coverage against React/Next, Vue/Nuxt, Angular, Svelte/Kit and Astro; all with a
   renders `views/404.brain` with 404. A streamed route holds its head up to 200 ms (`createServer({ streamHoldMs })`)
   for `load()`: a redirect, `notFound()` (also from an imported helper), deliberate 4xx or failure in that time gets
   the same 303/404/4xx/500 as a non-streamed route (2026-10-30, real app: they answered 200). A slower `load()` has
-  its 200 head out already: a redirect becomes `location.replace`, not found a noindex notice.
+  its 200 head out already: a redirect becomes `location.replace`, not found a noindex notice. The plain
+  `throw { status: 404 | 410, … }` SPEC documents for server-only modules takes the same path as `notFound()`/`gone()`
+  in load, guards and the streamed region, and another plain 4xx answers its status with an info line, never the
+  `load failed` error with `NODE_INTERNAL_ERROR` (2026-11-29).
 - server.mjs `head(page, seo, path)`: an SSR template's canonical/og:url carry the route pattern (`/posts/:slug`);
   they are rewritten to the request path, og:url follows a `seo(props).canonical` unless the view sets `og:url`, and a
   tag in the view's `<head>` block replaces the generated tag with the same `name`/`property` (or canonical).

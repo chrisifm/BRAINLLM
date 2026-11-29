@@ -122,7 +122,7 @@ main:
   brain run [--port 5180] [--backend] [--base /app/] [--mock[=seed]] [--profile] [--no-trace] [--inspect-port N | --no-inspect]  dev server with hot reload; the debugger on port+1; --backend also runs `brain backend serve`
   brain build [--site https://…] [--report] [--strict] [--static] [--ext web|brain]   production (--report: bytes per page before/after each pass; --strict: a page shipped without its content or a route left out fails the build)
   brain preview [--port 4173]         temporary local preview of dist/; Ctrl+C to stop
-  brain doctor [--fix] [--timeout 60] everything at once: check + tests + overengineering + leaks; exit ≠ 0 on any error
+  brain doctor [--fix] [--timeout 60] [--no-browser] everything at once: check + tests + overengineering + leaks; exit ≠ 0 on any error (--no-browser: no Chrome, tests or leaks; a partial report, not a ship gate)
   brain start [--port 3000] [--instances N] [--install]   serves dist/ in production (static or server.mjs)
   brain stop | reload | status [path] control the selected project (zero-downtime reload)
 
@@ -2122,6 +2122,67 @@ fn build_exit(args: &[String]) -> ExitCode {
     }
 }
 
+/// One `brain build` per app at a time: two agents building the same folder overwrote each other's dist/ and .brain/.
+/// `.brain/build.lock` (created exclusively) holds the owner's pid; a second build waits for it, takes over a lock whose
+/// owner is gone (a crashed build) and gives up after 10 minutes with the file to inspect.
+struct BuildLock(PathBuf);
+
+impl BuildLock {
+    const WAIT: std::time::Duration = std::time::Duration::from_secs(600);
+
+    fn acquire(root: &Path) -> Result<BuildLock, String> {
+        let dir = root.join(".brain");
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let path = dir.join("build.lock");
+        let started = std::time::Instant::now();
+        let mut told = false;
+        loop {
+            match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(mut f) => {
+                    use std::io::Write;
+                    let _ = writeln!(f, "{}", std::process::id());
+                    return Ok(BuildLock(path));
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let owner = std::fs::read_to_string(&path).unwrap_or_default().trim().parse::<u32>().ok();
+                    let age = std::fs::metadata(&path).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).unwrap_or_default();
+                    if owner.is_some_and(|pid| !Self::alive(pid)) || age >= Self::WAIT {
+                        let _ = std::fs::remove_file(&path);
+                        continue;
+                    }
+                    if started.elapsed() >= Self::WAIT {
+                        return Err(format!("another `brain build` of this app still holds {} after {} s; fix: wait for it to finish, or delete that file if no build is running", path.display(), started.elapsed().as_secs()));
+                    }
+                    if !told {
+                        eprintln!("waiting for another `brain build` of this app{} to finish…", owner.map(|p| format!(" (pid {p})")).unwrap_or_default());
+                        told = true;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(250));
+                }
+                Err(e) => return Err(format!("{}: {e}", path.display())),
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    fn alive(pid: u32) -> bool {
+        // signal 0 only checks: EPERM means the process exists under another user
+        unsafe { libc::kill(pid as libc::pid_t, 0) == 0 } || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    }
+
+    #[cfg(not(unix))]
+    fn alive(_pid: u32) -> bool {
+        // no cheap liveness probe here: a lock is taken over only once it is WAIT old
+        true
+    }
+}
+
+impl Drop for BuildLock {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 fn cmd_build(args: &[String]) -> Result<(), BuildError> {
     let identity = brand::Session::start(args, "Turning your frontend into browser-ready output.");
     if let Some(e) = flag(args, "--ext").or_else(|| std::env::var("BRAIN_EXT").ok().filter(|v| !v.is_empty())) {
@@ -2132,6 +2193,7 @@ fn cmd_build(args: &[String]) -> Result<(), BuildError> {
     }
     let mode = term::detect(args, term::stderr_tty(), &term::env_var);
     let root = app_root()?;
+    let _lock = BuildLock::acquire(&root)?;
     let mut pr = term::Progress::new(mode, term::utf8(&term::env_var));
     if mode == term::Mode::Rich {
         eprintln!("{}", term::header(pr.paint(), &format!("build · {}", root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())));
@@ -2613,6 +2675,10 @@ impl Drop for DoctorOutput {
 /// A single summary; `ok` is false on any check error or failed test.
 /// Seconds `brain doctor` gives its test phase (`--timeout N`, as `brain test`); 60 by default.
 pub(crate) static DOCTOR_TEST_TIMEOUT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(60);
+/// `brain doctor --no-browser`: every gate except the browser tests and leak watch, so several agents can validate one
+/// app in parallel; the report says `partial` and is not a ship gate.
+pub(crate) static DOCTOR_NO_BROWSER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+const NO_BROWSER_SKIP: &str = "--no-browser: tests and leak checks did not run (no browser); run `brain doctor` without it before shipping";
 
 pub(crate) fn run_doctor(root: Option<PathBuf>) -> Result<(bool, brain_mcp::Json), String> {
     // doctor = check + tests + leaks (§18): the tests run with the leak watch on. B0602 is a fact and fails; B0601 is
@@ -2635,8 +2701,9 @@ pub(crate) fn run_doctor(root: Option<PathBuf>) -> Result<(bool, brain_mcp::Json
     // reporting it, and mark it so the exit code tells it apart from a failing test.
     #[cfg(unix)]
     let stalled = |e: &str| e.contains("timed out") || e.contains("machine load");
+    let partial = DOCTOR_NO_BROWSER.load(std::sync::atomic::Ordering::Relaxed);
     #[cfg(unix)]
-    let first_run = run_tests(root.clone(), test_timeout);
+    let first_run = if partial { Ok(Vec::new()) } else { run_tests(root.clone(), test_timeout) };
     #[cfg(unix)]
     let test_run = if first_run.as_ref().is_err_and(|e| stalled(e)) { run_tests(root.clone(), test_timeout) } else { first_run };
     #[cfg(unix)]
@@ -2673,8 +2740,10 @@ pub(crate) fn run_doctor(root: Option<PathBuf>) -> Result<(bool, brain_mcp::Json
         Err(e) if stalled(&e) => (false, true, Json::obj([("error", Json::str(format!("{e} (test phase limit {test_timeout} s, tried twice; raise it with `brain doctor --timeout {}`)", test_timeout * 2))), ("environment", Json::Bool(true))])),
         Err(e) => (false, true, Json::obj([("error", Json::str(e))])),
     };
+    #[cfg(unix)]
+    let (test_ok, leaks_ok, test) = if partial { (true, true, Json::obj([("skipped", Json::str(NO_BROWSER_SKIP))])) } else { (test_ok, leaks_ok, test) };
     #[cfg(not(unix))]
-    let (test_ok, leaks_ok, test) = (true, true, Json::obj([("skipped", Json::str("brain test needs macOS or Linux"))]));
+    let (test_ok, leaks_ok, test) = (true, true, Json::obj([("skipped", Json::str(if partial { NO_BROWSER_SKIP } else { "brain test needs macOS or Linux" }))]));
     // The app folder (a file target checks its app); output gates share one private fresh build, advice reads sources.
     let app = root.as_deref().map(|p| std::path::absolute(p).unwrap_or(p.to_path_buf())).and_then(|p| scaffold::find_root(&p)).or_else(|| app_root().ok());
     // the production build (§25: done = doctor exit 0 = the app ships): what fails `brain build` fails doctor too —
@@ -2868,10 +2937,11 @@ pub(crate) fn run_doctor(root: Option<PathBuf>) -> Result<(bool, brain_mcp::Json
             None => "the tests did not run".to_string(),
         }))]),
     };
-    Ok((ok, Json::obj([("ok", Json::Bool(ok)), ("failed", Json::Arr(failed.iter().map(|g| Json::str(*g)).collect())), ("check", check), ("test", test), ("build", build), ("seo", seo), ("staticArtifact", static_artifact), ("advice", Json::Arr(advice)), ("heap", heap), ("compatibility", compatibility(app.as_deref()))])))
+    Ok((ok, Json::obj([("ok", Json::Bool(ok)), ("partial", Json::Bool(partial)), ("failed", Json::Arr(failed.iter().map(|g| Json::str(*g)).collect())), ("check", check), ("test", test), ("build", build), ("seo", seo), ("staticArtifact", static_artifact), ("advice", Json::Arr(advice)), ("heap", heap), ("compatibility", compatibility(app.as_deref()))])))
 }
 
 fn cmd_doctor(args: &[String]) -> ExitCode {
+    DOCTOR_NO_BROWSER.store(args.iter().any(|a| a == "--no-browser"), std::sync::atomic::Ordering::Relaxed);
     match flag(args, "--timeout").map(|t| t.parse::<u64>()) {
         Some(Ok(t)) if t > 0 => DOCTOR_TEST_TIMEOUT.store(t, std::sync::atomic::Ordering::Relaxed),
         Some(_) => {
@@ -2968,15 +3038,17 @@ fn cmd_doctor(args: &[String]) -> ExitCode {
                     Some(b) => format!("ok · build {}", b.get("signature").and_then(brain_mcp::Json::as_str).unwrap_or("")),
                     None => String::new(),
                 };
-                let errors_line = if test_err.is_some() { "not measured: the tests did not run".to_string() } else if captured.is_empty() { "none captured while the tests ran".to_string() } else { format!("{} captured while the tests ran:\n{}", captured.len(), captured.join("\n")) };
+                let skipped = j.get("test").and_then(|t| t.get("skipped")).and_then(brain_mcp::Json::as_str);
+                let errors_line = if test_err.is_some() || skipped.is_some() { "not measured: the tests did not run".to_string() } else if captured.is_empty() { "none captured while the tests ran".to_string() } else { format!("{} captured while the tests ran:\n{}", captured.len(), captured.join("\n")) };
                 println!(
                     "\ncheck   {} file(s) · {} error(s) · {} warning(s)\ntests   {}\nerrors  {errors_line}\nbuild   {build_line}\nseo     {seo_line}\nleaks   {leaks_line}\n{}",
                     n("check", "files"),
                     n("check", "errors"),
                     n("check", "warnings"),
-                    match test_err {
-                        Some(e) => format!("did not run: {e}"),
-                        None => {
+                    match (test_err, skipped) {
+                        (Some(e), _) => format!("did not run: {e}"),
+                        (None, Some(why)) => format!("skipped: {why}"),
+                        (None, None) => {
                             let failures = match j.get("test").and_then(|t| t.get("failures")) {
                                 Some(brain_mcp::Json::Arr(list)) => list.iter().map(|f| {
                                     let s = |k: &str| f.get(k).and_then(brain_mcp::Json::as_str).unwrap_or("").to_string();
@@ -2988,6 +3060,7 @@ fn cmd_doctor(args: &[String]) -> ExitCode {
                         }
                     },
                     match (ok, j.get("failed")) {
+                        (true, _) if matches!(j.get("partial"), Some(brain_mcp::Json::Bool(true))) => "✓ no errors in the gates that ran · partial (--no-browser): run `brain doctor` before shipping".to_string(),
                         (true, _) => "✓ no errors".to_string(),
                         (false, Some(brain_mcp::Json::Arr(g))) => format!("✗ failed: {}. Fix them and run `brain doctor` again", g.iter().filter_map(brain_mcp::Json::as_str).collect::<Vec<_>>().join(", ")),
                         (false, _) => "✗ failed. Fix it and run `brain doctor` again".to_string(),
@@ -3251,6 +3324,35 @@ fn project_metadata(args: &[String]) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn build_lock_is_exclusive_released_on_drop_and_taken_from_a_dead_owner() {
+        let root = std::env::temp_dir().join(format!("brain-build-lock-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let first = super::BuildLock::acquire(&root).unwrap();
+        let other = root.clone();
+        let waiter = std::thread::spawn(move || {
+            let t = std::time::Instant::now();
+            let _second = super::BuildLock::acquire(&other).unwrap();
+            t.elapsed()
+        });
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        drop(first);
+        assert!(waiter.join().unwrap() >= std::time::Duration::from_millis(600), "the second build waited for the first");
+        assert!(!root.join(".brain/build.lock").exists(), "the lock is removed when the build ends");
+        #[cfg(unix)]
+        {
+            let mut gone = std::process::Command::new("true").spawn().unwrap();
+            let dead = gone.id();
+            gone.wait().unwrap();
+            std::fs::write(root.join(".brain/build.lock"), format!("{dead}\n")).unwrap();
+            let t = std::time::Instant::now();
+            let _taken = super::BuildLock::acquire(&root).unwrap();
+            assert!(t.elapsed() < std::time::Duration::from_secs(2), "a lock left by a crashed build is taken over at once");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     use super::*;
 
     #[test]

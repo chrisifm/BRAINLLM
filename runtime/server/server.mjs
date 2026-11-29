@@ -123,6 +123,9 @@ function intendedStatus(error) {
   const plain = Object.getPrototypeOf(error) === Object.prototype || Object.getPrototypeOf(error) === null
   return Number.isInteger(status) && STATUS_CODES[status] && (error instanceof HttpError && status >= 400 && status <= 599 || plain && status >= 400 && status < 500) ? status : null
 }
+// A plain `{ status }` with a standard 4xx (SPEC: how a server-only module signals a deliberate client failure), else null.
+// HttpError keeps its own handling at each call site.
+const deliberateStatus = error => (error instanceof HttpError ? null : intendedStatus(error))
 // A deliberate public failure → { status, message } for f.error: a plain `{ message }` without a status (400) or an
 // author's Error subclass with a 4xx `status`, or `throw { status: 404, message, public: true }` (BrainScript has no
 // `class`). Plain `{ status, message }` without `public` keeps its message private (driver detail);
@@ -1092,7 +1095,7 @@ export function createServer(o = {}) {
       safe.traceTruncated = truncated
       safe.stack = safe.stack.slice(0, 32768).split('\n').filter(line => /^\s+at (?:async )?(?:[A-Za-z0-9_.$<>]+(?: \[as [A-Za-z0-9_$]+\])? \()?(?:file:\/\/\/|\/|node:)[^\s()?#]*:\d+:\d+\)?$/.test(line) && line.length <= 1024).slice(0, 40).join('\n')
       safe.private = true; safe.valuesCaptured = false
-      safe.fix = safe.thrown ? `A non-Error value (${safe.thrown}) was thrown, so there are no source frames; throw an Error (or HttpError) instead` : safe.temporary ? 'A dependency answered not now (rate limit, restart, overload or a closed connection); the same request can succeed later. If it persists, check the backend health and its Retry-After' : kind === 'TypeError' ? 'Check nullable values, argument types and the data contract at these source frames' : kind === 'ReferenceError' ? 'Check the missing binding or import at these source frames' : kind === 'RangeError' ? 'Check recursive calls, array sizes and configured resource budgets at these source frames' : kind === 'SyntaxError' ? 'Check module syntax or JSON input parsing at these source frames without logging input values' : 'Inspect these source frames and the request reference; reproduce with synthetic inputs'
+      safe.fix = safe.thrown ? `A non-Error value (${safe.thrown}) was thrown, so there are no source frames; throw an Error (or HttpError) instead, or a plain { status } with a standard 4xx for a deliberate client failure` : safe.temporary ? 'A dependency answered not now (rate limit, restart, overload or a closed connection); the same request can succeed later. If it persists, check the backend health and its Retry-After' : kind === 'TypeError' ? 'Check nullable values, argument types and the data contract at these source frames' : kind === 'ReferenceError' ? 'Check the missing binding or import at these source frames' : kind === 'RangeError' ? 'Check recursive calls, array sizes and configured resource budgets at these source frames' : kind === 'SyntaxError' ? 'Check module syntax or JSON input parsing at these source frames without logging input values' : 'Inspect these source frames and the request reference; reproduce with synthetic inputs'
     }
     // a compiler budget failure (brain-budget.js) keeps its own code, limit, source position and fix
     const b = safe.budgetFailure
@@ -1296,6 +1299,31 @@ export function createServer(o = {}) {
   hook(distURL, BASE)
 
   // ---------- helpers ----------
+  // The route's preload `link` (set by ssr() before guards and load run) belongs to the 200 page only: a redirect, a
+  // not-found or an error page drops it. On a 200 the whole head stays under HEAD_BUDGET bytes, counting the CSP and
+  // every set-cookie, by dropping preload entries from the end (script hints go before styles and fonts): a 303 that
+  // carried 2 KB of preloads next to its CSP and cookies passed a proxy's 4 KB header buffer and became a 502.
+  const HEAD_BUDGET = 3072
+  const trimmedHints = new Set()
+  const headBytes = (name, value) => (Array.isArray(value) ? value : [value]).reduce((n, v) => n + Buffer.byteLength(String(name)) + Buffer.byteLength(String(v)) + 4, 0)
+  const fitHead = (res, status, headers = {}) => {
+    const hints = res.$preload
+    if (!hints || typeof res.removeHeader !== 'function' || typeof res.getHeaders !== 'function') return headers
+    res.$preload = null
+    res.removeHeader('link')
+    if (status !== 200 || Object.keys(headers).some(k => k.toLowerCase() === 'link')) return headers
+    const lower = {}
+    for (const [k, v] of Object.entries({ ...res.getHeaders(), ...headers })) if (v != null) lower[k.toLowerCase()] = v
+    let bytes = 160 // the status line, the end of the head and what Node adds itself (date, connection, keep-alive, length)
+    for (const [k, v] of Object.entries(lower)) bytes += headBytes(k, v)
+    const kept = [...hints]
+    while (kept.length && bytes + headBytes('link', kept.join(', ')) > HEAD_BUDGET) kept.pop()
+    if (kept.length < hints.length && !trimmedHints.has(res.$preloadRoute)) {
+      trimmedHints.add(res.$preloadRoute)
+      log('warn', `preload hints trimmed to keep response headers under ${HEAD_BUDGET} bytes; fix: reduce the route preload graph, the CSP or the cookies`, { route: res.$preloadRoute, kept: kept.length, dropped: hints.length - kept.length })
+    }
+    return kept.length ? { ...headers, link: kept.join(', ') } : headers
+  }
   const send = (res, status, body, headers = {}, configuredExternal = false) => {
     if (native && res.req.$nativeLogout && !res.req.$nativeLogoutDone) {
       res.req.$nativeLogout.then(() => send(res, status, body, headers, configuredExternal), () => send(res, 503, '', {}, false))
@@ -1340,7 +1368,7 @@ export function createServer(o = {}) {
       }
     }
     if (headers.vary) headers = { ...headers, vary: varyOnce(headers.vary) }
-    res.writeHead(status, { ...SECURITY, ...(server.draining ? { connection: 'close' } : {}), ...headers })
+    res.writeHead(status, fitHead(res, status, { ...SECURITY, ...(server.draining ? { connection: 'close' } : {}), ...headers }))
     res.end(res.req.method === 'HEAD' || status === 204 || status === 205 || status === 304 ? undefined : body)
   }
   // HTML: `no-cache` + ETag (strong for files, weak for SSR) → a repeat visit gets 304 with no body (§35); the ETag is
@@ -1537,7 +1565,7 @@ export function createServer(o = {}) {
     if (a && !res.headersSent) {
       for (const [k, v] of Object.entries(a.set)) res.setHeader(k, v)
       if (a.page !== undefined) return html(res, a.st, a.page, a.h)
-      res.writeHead(a.st, a.h)
+      res.writeHead(a.st, fitHead(res, a.st, a.h))
       return void res.end(a.body)
     }
     return ssr(req, res, route, params, url, rid, null, 200, null, true) // nothing to replay (the render threw): as usual
@@ -1569,7 +1597,11 @@ export function createServer(o = {}) {
         preloadHints.set(route, selected)
         if (selected.length < route.links.length) log('warn', 'preload hints trimmed to 2048 bytes; fix: reduce the route preload graph', { route: route.path, kept: selected.length, dropped: route.links.length - selected.length })
       }
-      if (selected.length && !res.headersSent) res.setHeader('link', selected.join(', '))
+      if (selected.length && !res.headersSent) {
+        res.setHeader('link', selected.join(', '))
+        res.$preload = selected // fitHead() keeps it on the 200 page only, within HEAD_BUDGET
+        res.$preloadRoute = route.path
+      }
       if (selected.length && EARLY_HINTS && res.writeEarlyHints && req.httpVersion !== '1.0') {
         try {
           res.writeEarlyHints({ link: selected })
@@ -1592,6 +1624,13 @@ export function createServer(o = {}) {
         for (const m of route.middleware || []) middleware.push(await load(m))
         r = await pageLocale.run(route.locale, () => runChain({ guards, middleware, ctx }))
       } catch (e) {
+        // a guard (or a helper it calls) that throws `notFound()` or a plain deliberate 4xx answers that status, as load() does
+        const deliberate = deliberateStatus(e)
+        if ((e instanceof HttpError && e.status === 404) || (e && e.notFound === true) || deliberate === 404 || deliberate === 410) return missing(req, res, { gone: e.gone === true || deliberate === 410 })
+        if (deliberate && deliberate !== 429) {
+          log('info', 'guard answered a deliberate status', { rid, path: url.pathname, status: deliberate })
+          return failPage(res, deliberate, rid)
+        }
         log('error', 'guard failed', { rid, path: url.pathname, ...trace(e) })
         return errorPage(req, res, route, params, url, rid)
       }
@@ -1606,6 +1645,15 @@ export function createServer(o = {}) {
       if (e && e.clientGone && res.destroyed) return log('info', 'client left during load', { rid, path: url.pathname })
       if (e && e.redirect) return send(res, e.status || 303, '', { location: withBase(linkTo(route, redirect(e.redirect, e.status ?? 303).redirect)), ...ctx.session.headers() })
       if ((e instanceof HttpError && e.status === 404) || (e && e.notFound === true)) return missing(req, res, e) // `notFound()` 404 / `gone()` 410
+      // `throw { status: 404, message, public: true }` / `throw { status: 403 }`: the plain form SPEC gives server-only
+      // modules (a .jsbrain has no `class`) for a deliberate client failure. 404/410 answer like notFound()/gone() and
+      // another 4xx answers its own status; neither is a defect, so no error line, stack code or "throw an Error" fix.
+      const deliberate = deliberateStatus(e)
+      if (deliberate === 404 || deliberate === 410) return missing(req, res, { gone: deliberate === 410 })
+      if (deliberate && deliberate !== 429) {
+        log('info', 'load answered a deliberate status', { rid, path: url.pathname, status: deliberate })
+        return failPage(res, deliberate, rid)
+      }
       // the backend or another service said "not now": a temporary 503 tells crawlers to come back, a 500 tells them it broke
       // a status the page chose itself (`new HttpError(429)`) stays as it is, with the same hint to come back
       if (e && (e.status === 429 || e.status === 503) && (!(e instanceof HttpError) || e.temporary) && !res.headersSent) {
@@ -1700,12 +1748,12 @@ export function createServer(o = {}) {
     }
     const initialHead = head(top, seo0, url.pathname, url.search, route, BASE.slice(0, -1))
     const enc = COMPRESS && req.method !== 'HEAD' ? acceptedEncodings(req.headers['accept-encoding'], DYNAMIC)[0] : null
-    res.writeHead(200, {
+    res.writeHead(200, fitHead(res, 200, {
       ...SECURITY, 'content-type': MIME['.html'], ...(req.method === 'HEAD' ? {} : { 'content-security-policy': withNonce(mf.csp || CSP0, nonce) }), 'cache-control': 'no-cache',
       ...(googleSignInPage(initialHead) ? { 'cross-origin-opener-policy': 'same-origin-allow-popups' } : {}),
       ...(mf.build ? { 'x-brain-build': mf.build } : {}), ...extra, ...ctx.session.headers(),
       ...(COMPRESS ? { vary: varyEncoding(extra.vary) } : {}), ...(enc ? { 'content-encoding': enc } : {}),
-    })
+    }))
     // each chunk is flushed through the encoder, so the head still reaches the browser before load() ends
     const zs = enc ? encodeStream(enc) : null
     if (zs) zs.pipe(res)
@@ -1745,8 +1793,14 @@ export function createServer(o = {}) {
       // too late for a real redirect: the page says noindex so the stub never enters the index
       if (e && e.redirect) return end(`<meta name="robots" content="noindex"><script>location.replace(${jsonInHtml(withBase(linkTo(route, redirect(e.redirect, e.status ?? 303).redirect)))})</script>`)
       // a streamed page already sent its 200 head: the region gets the not-found notice and the page is noindex
-      if (e && e.notFound === true) return end(`<meta name="robots" content="noindex"><p role="alert" class="brain-fallback">Page not found.</p>`, {}, bottom.replace(/<script type="module">(?:(?!<\/script>)[\s\S])*?brain-view[\s\S]*?<\/script>/g, ''))
+      // (`notFound()`, an HttpError 404 or a plain deliberate 404/410, as in loadOutcome)
+      const deliberate = deliberateStatus(e)
+      if (e && (e.notFound === true || (e instanceof HttpError && e.status === 404) || deliberate === 404 || deliberate === 410)) return end(`<meta name="robots" content="noindex"><p role="alert" class="brain-fallback">Page not found.</p>`, {}, bottom.replace(/<script type="module">(?:(?!<\/script>)[\s\S])*?brain-view[\s\S]*?<\/script>/g, ''))
       if (e && e.clientGone && res.destroyed) return log('info', 'client left during load', { rid, path: url.pathname })
+      if (deliberate && deliberate !== 429) {
+        log('info', 'load answered a deliberate status (streamed)', { rid, path: url.pathname, status: deliberate }) // headers already out
+        return fail()
+      }
       log('error', 'load failed (streamed)', { rid, path: url.pathname, status: 200, ...trace(e) }) // headers already out
       return fail()
     }
@@ -2360,6 +2414,7 @@ export function createServer(o = {}) {
       const busy = e instanceof HttpError && e.code === 'BRIDGE_BUSY'
       if (busy) log('warn', 'backend bridge busy', { rid, path: req.$brainPath || String(req.url || '').split('?')[0], fix: e.fix })
       else if (e instanceof HttpError && e.status >= 500 && BACKEND_UNAVAILABLE_CAUSES.has(e.message)) log('warn', 'backend unavailable', { rid, path: req.$brainPath || String(req.url || '').split('?')[0], status: e.status, cause: e.message, ...(CODE_SHAPE.test(e.transport || '') ? { transport: e.transport } : {}) })
+      else if (deliberateStatus(e)) log('info', 'deliberate status', { rid, path: req.$brainPath || String(req.url || '').split('?')[0], status: deliberateStatus(e) })
       else log('error', 'unhandled', { rid, path: req.url, ...trace(e) })
       try {
         if (busy && !res.headersSent) { res.setHeader('retry-after', String(e.retryAfter)); failPage(res, 503, rid, { code: e.code, message: 'Service Unavailable', fix: e.fix }) }

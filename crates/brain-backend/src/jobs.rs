@@ -35,11 +35,29 @@ struct AcquireRecovery {
     budget: Duration,
     delay: Duration,
 }
+/// A connection error fails at once, so the 15-second budget, not the attempt count, bounds a Postgres restart: the
+/// waits grow by `delay` per attempt (0.25 s, 0.5 s, … 1.75 s; 7 s in all).
 const CLAIM_ACQUIRE_RECOVERY: AcquireRecovery = AcquireRecovery {
-    attempts: 3,
+    attempts: 8,
     budget: Duration::from_secs(15),
     delay: Duration::from_millis(250),
 };
+
+/// Whether a failure to obtain a connection is worth another try within the recovery budget. Nothing of the claim has
+/// been sent yet, so a retry cannot repeat work: a saturated or closed pool, a connection reset or refused (a Postgres
+/// restart drops every pooled connection at once and refuses new ones until it is back) or a server still starting up
+/// (SQLSTATE class 08, 57P01-57P03). The error text is only compared here, never logged.
+fn retryable_acquire(error: &sqlx::Error) -> bool {
+    match error {
+        sqlx::Error::PoolTimedOut | sqlx::Error::PoolClosed | sqlx::Error::Io(_) => true,
+        sqlx::Error::Database(_) => crate::db::sqlstate(error)
+            .is_some_and(|state| state.starts_with("08") || matches!(state.as_str(), "57P01" | "57P02" | "57P03")),
+        other => {
+            let text = other.to_string().to_ascii_lowercase();
+            ["connection reset", "unexpected eof", "connection refused"].iter().any(|needle| text.contains(needle))
+        }
+    }
+}
 
 async fn acquire_for_worker<T, F, Fut>(
     mut acquire: F,
@@ -61,7 +79,7 @@ where
         match result {
             Ok(connection) => return Ok(Some(connection)),
             Err(error) => {
-                let retry = matches!(error, sqlx::Error::PoolTimedOut)
+                let retry = retryable_acquire(&error)
                     && attempt < recovery.attempts && tokio::time::Instant::now() < deadline;
                 crate::db::diagnostic(&serde_json::json!({
                     "schemaVersion":1,"event":"worker-database-acquire","operation":"queue.claim",
@@ -577,16 +595,45 @@ mod recovery_tests {
     }
 
     #[tokio::test]
-    async fn only_pre_statement_pool_timeouts_are_retried() {
+    async fn only_pre_statement_pool_and_connection_failures_are_retried() {
         let (_send, mut stop) = tokio::sync::watch::channel(false);
+        // A Postgres restart: pool timeouts, a closed pool, reset or refused connections and a server still starting
+        // up fail before any claim SQL is sent, so the worker waits and tries again instead of stopping.
+        let transient = vec![
+            sqlx::Error::PoolTimedOut,
+            sqlx::Error::PoolClosed,
+            sqlx::Error::Io(std::io::Error::new(std::io::ErrorKind::ConnectionReset, "synthetic-private-detail")),
+            sqlx::Error::Io(std::io::Error::new(std::io::ErrorKind::ConnectionRefused, "synthetic-private-detail")),
+            sqlx::Error::Io(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "synthetic-private-detail")),
+            sqlx::Error::Protocol("Connection reset by peer".into()),
+            sqlx::Error::Protocol("unexpected EOF while reading the startup message".into()),
+            sqlx::Error::Protocol("connection refused".into()),
+        ];
+        for error in transient {
+            assert!(retryable_acquire(&error), "{error:?}");
+            let mut error = Some(error);
+            let mut attempts = 0;
+            let result = acquire_for_worker(|| {
+                attempts += 1;
+                std::future::ready(if attempts == 1 { Err(error.take().expect("one failure, then a connection")) } else { Ok(42) })
+            }, &mut stop, fast_recovery()).await.unwrap();
+            assert_eq!((result, attempts), (Some(42), 2));
+        }
+        // Repeated failures keep retrying until a connection arrives, within the attempt limit.
         let mut attempts = 0;
         let result = acquire_for_worker(|| {
             attempts += 1;
-            std::future::ready(if attempts < 3 { Err(sqlx::Error::PoolTimedOut) } else { Ok(42) })
+            std::future::ready(match attempts {
+                1 => Err(sqlx::Error::Io(std::io::Error::new(std::io::ErrorKind::ConnectionRefused, "synthetic-private-detail"))),
+                2 => Err(sqlx::Error::PoolClosed),
+                _ => Ok(42),
+            })
         }, &mut stop, fast_recovery()).await.unwrap();
         assert_eq!((result, attempts), (Some(42), 3));
-        for error in [sqlx::Error::PoolClosed, sqlx::Error::Protocol("synthetic-private-detail".into()),
-            sqlx::Error::Io(std::io::Error::other("synthetic-private-detail"))] {
+        // Anything else is not a connection failure: one attempt, then the error.
+        for error in [sqlx::Error::Protocol("synthetic-private-detail".into()), sqlx::Error::RowNotFound,
+            sqlx::Error::Configuration("synthetic-private-detail".into())] {
+            assert!(!retryable_acquire(&error), "{error:?}");
             let mut error = Some(error);
             let mut attempts = 0;
             let result = acquire_for_worker(|| {
@@ -595,6 +642,28 @@ mod recovery_tests {
             }, &mut stop, fast_recovery()).await;
             assert!(result.is_err());
             assert_eq!(attempts, 1);
+        }
+    }
+
+    #[test]
+    fn database_errors_retry_only_connection_sqlstates() {
+        #[derive(Debug)]
+        struct SyntheticDatabaseError(&'static str);
+        impl std::fmt::Display for SyntheticDatabaseError {
+            fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { out.write_str("synthetic-private-detail") }
+        }
+        impl std::error::Error for SyntheticDatabaseError {}
+        impl sqlx::error::DatabaseError for SyntheticDatabaseError {
+            fn message(&self) -> &str { "synthetic-private-detail" }
+            fn code(&self) -> Option<std::borrow::Cow<'_, str>> { Some(self.0.into()) }
+            fn as_error(&self) -> &(dyn std::error::Error + Send + Sync + 'static) { self }
+            fn as_error_mut(&mut self) -> &mut (dyn std::error::Error + Send + Sync + 'static) { self }
+            fn into_error(self: Box<Self>) -> Box<dyn std::error::Error + Send + Sync + 'static> { self }
+            fn kind(&self) -> sqlx::error::ErrorKind { sqlx::error::ErrorKind::Other }
+        }
+        for (code, retry) in [("08006", true), ("08001", true), ("57P01", true), ("57P03", true), ("28P01", false), ("40001", false), ("23505", false)] {
+            let error = sqlx::Error::Database(Box::new(SyntheticDatabaseError(code)));
+            assert_eq!(retryable_acquire(&error), retry, "{code}");
         }
     }
 

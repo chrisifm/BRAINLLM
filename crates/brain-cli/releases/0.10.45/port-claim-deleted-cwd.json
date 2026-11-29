@@ -1,0 +1,17 @@
+{
+  "id": "port-claim-deleted-cwd",
+  "kind": "fix",
+  "title": "brain start replaces its own previous process after a deploy replaced the folder",
+  "why": "After a deploy swapped the app folder, the old process cwd read «(deleted)» and brain start refused the port as held by another project.",
+  "changelog": [
+    "whose working directory a deploy"
+  ],
+  "guide": "SPEC.md",
+  "apis": [
+    "brain start",
+    "brain run"
+  ],
+  "affects": [
+    "brain.json"
+  ]
+}

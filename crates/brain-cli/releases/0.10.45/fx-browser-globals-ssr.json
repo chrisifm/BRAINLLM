@@ -1,0 +1,17 @@
+{
+  "id": "fx-browser-globals-ssr",
+  "kind": "change",
+  "title": "B0136 reports a top-level fx that reads browser globals during SSR",
+  "why": "A top-level fx reading localStorage, matchMedia or requestAnimationFrame threw during server rendering and the page always showed its fallback; move that code to mounted().",
+  "changelog": [
+    "reads a browser-only global as it runs"
+  ],
+  "guide": "SPEC.md",
+  "codes": [
+    "B0136",
+    "B0906"
+  ],
+  "affects": [
+    "**/*.brain"
+  ]
+}

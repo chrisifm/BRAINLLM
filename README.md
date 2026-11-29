@@ -261,6 +261,9 @@ npm run dev
 ```
 
 `npm create @christianirack/brainllm@latest my-app` is the canonical spelling with identical behavior.
+`brain new` switches go after `--`: `npm create @christianirack/brainllm@latest my-app -- --static` for a static export
+(`--backend` for the native backend); if npm keeps `--static` or `--backend` because the `--` is missing, the creator
+still passes it on.
 Inside the generated app, use `npx brain` for CLI commands and `npm run build` for production.
 The compiler is prebuilt; Rust is needed only for the source installation below.
 

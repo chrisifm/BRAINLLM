@@ -1,0 +1,19 @@
+{
+  "id": "preload-header-budget",
+  "kind": "fix",
+  "title": "Preload link header only on 200 pages, response head under 3 KiB",
+  "why": "A redirect carried the preload link header plus CSP and cookies, and nginx answered 502 «upstream sent too big header»; regenerate the nginx config to get the larger proxy buffers.",
+  "changelog": [
+    "keeps the whole response head under 3 KiB",
+    "proxy_buffer_size 16k"
+  ],
+  "guide": "docs/INTERNALS.md",
+  "apis": [
+    "brain start",
+    "brain deploy config nginx"
+  ],
+  "affects": [
+    "views/**",
+    "deploy/**"
+  ]
+}

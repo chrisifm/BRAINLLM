@@ -42,6 +42,20 @@ fn allowed_patterns() {
 }
 
 #[test]
+fn b0906_animation_frame_fix_runs_only_in_the_browser() {
+    // The fix for a frame without cleanup must not lead to B0136 (a top-level fx also runs on the server).
+    let src = "<script>\nlet items = sig([])\nconst draw = () => log(1)\nfx(() => { requestAnimationFrame(draw) })\n</script>\n<p>{items.length}</p>";
+    let c = brain_parse::parse(src, Path::new("comp/x.brain")).unwrap();
+    let d: Vec<_> = brain_check::check(&c, &Ctx::default()).into_iter().filter(|d| d.code == "B0906").collect();
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert!(d[0].fix.contains("create it inside `mounted`") && d[0].fix.contains("mounted(() => { const id = requestAnimationFrame(draw)"), "{d:?}");
+    let fixed = "<script>\nlet items = sig([])\nconst draw = () => log(1)\nmounted(() => { const id = requestAnimationFrame(draw); return () => cancelAnimationFrame(id) })\n</script>\n<p>{items.length}</p>";
+    let c = brain_parse::parse(fixed, Path::new("comp/x.brain")).unwrap();
+    let d: Vec<_> = brain_check::check(&c, &Ctx::default()).into_iter().filter(|d| matches!(d.code, "B0906" | "B0136")).collect();
+    assert!(d.is_empty(), "{d:?}");
+}
+
+#[test]
 fn b0905_unbounded_append() {
     let tick = "let items = sig([])\nfx(() => { const id = setInterval(() => { items = [...items, Date.now()] }, 1000); return () => clearInterval(id) })";
     assert_eq!(with(tick), ["B0905"]);

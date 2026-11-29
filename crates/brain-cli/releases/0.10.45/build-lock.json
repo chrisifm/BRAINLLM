@@ -1,0 +1,17 @@
+{
+  "id": "build-lock",
+  "kind": "fix",
+  "title": "brain build waits for another build of the same app",
+  "why": "Two agents building one app at the same time overwrote dist/ and .brain/; external flock wrappers can be removed.",
+  "changelog": [
+    "a build waits for the one"
+  ],
+  "guide": "SPEC.md",
+  "apis": [
+    "brain build"
+  ],
+  "affects": [
+    ".brain/**",
+    "dist/**"
+  ]
+}

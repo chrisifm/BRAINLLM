@@ -96,10 +96,31 @@ mod owners {
 
     fn cwd(pid: u32) -> Option<PathBuf> {
         if let Ok(path) = std::fs::read_link(format!("/proc/{pid}/cwd")) {
-            return Some(path);
+            return Some(live_path(path));
         }
         let text = lsof(&["-a", "-p", &pid.to_string(), "-d", "cwd", "-Fn"])?;
-        text.lines().find_map(|line| line.strip_prefix('n')).map(PathBuf::from)
+        text.lines().find_map(|line| line.strip_prefix('n')).map(|line| live_path(PathBuf::from(line)))
+    }
+
+    /// Linux names a working directory that was removed meanwhile (a deploy that replaced the project folder)
+    /// `<path> (deleted)`; the suffix is not part of the path. A directory really named that way is kept as it is.
+    fn live_path(path: PathBuf) -> PathBuf {
+        let stripped = path.to_str().and_then(|text| text.strip_suffix(" (deleted)")).map(PathBuf::from);
+        match stripped {
+            Some(stripped) if !path.exists() => stripped,
+            _ => path,
+        }
+    }
+
+    /// Whether a process working in `dir` belongs to the project at `root`. A directory that exists resolves to its
+    /// project root. One that no longer exists cannot, so its text is compared with the root as given and as resolved:
+    /// the same directory or one inside it.
+    fn same_project(dir: &Path, root: &Path) -> bool {
+        let resolved = root.canonicalize().ok();
+        if dir.exists() {
+            return crate::scaffold::find_root(dir).and_then(|found| found.canonicalize().ok()).is_some_and(|found| resolved.as_deref() == Some(found.as_path()));
+        }
+        dir.starts_with(root) || resolved.is_some_and(|resolved| dir.starts_with(resolved))
     }
 
     fn is_brain(pid: u32) -> bool {
@@ -107,7 +128,7 @@ mod owners {
     }
 
     fn belongs_to(pid: u32, root: &Path) -> bool {
-        is_brain(pid) && cwd(pid).and_then(|dir| crate::scaffold::find_root(&dir)).and_then(|found| found.canonicalize().ok()).as_deref() == root.canonicalize().ok().as_deref()
+        is_brain(pid) && cwd(pid).is_some_and(|dir| same_project(&dir, root))
     }
 
     /// PM2's daemon above `pid`: it would restart what we stop, and the two would keep taking the port from each other.
@@ -144,6 +165,45 @@ mod owners {
             // SAFETY: kill(2) takes plain integers and reports failure through its return value, which is not needed here:
             // a process that is already gone is the outcome being asked for.
             unsafe { libc::kill(*pid as libc::pid_t, if force { libc::SIGKILL } else { libc::SIGTERM }) };
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::{live_path, same_project};
+        use std::path::{Path, PathBuf};
+
+        #[test]
+        fn a_removed_working_directory_still_belongs_to_its_project() {
+            // Canonical, as `/proc/<pid>/cwd` reports it (the temporary folder is a symlink on some systems).
+            let base = std::env::temp_dir().canonicalize().unwrap().join(format!("brain-port-claim-{}", std::process::id()));
+            let root = base.join("app");
+            std::fs::create_dir_all(root.join("views")).unwrap();
+            std::fs::write(root.join("tokens.cssbrain"), "").unwrap();
+            // Linux after a deploy: `/proc/<pid>/cwd` reads `<path> (deleted)`.
+            assert_eq!(live_path(PathBuf::from(format!("{} (deleted)", base.join("gone").display()))), base.join("gone"));
+            assert_eq!(live_path(root.clone()), root);
+            let real = base.join("kept (deleted)");
+            std::fs::create_dir_all(&real).unwrap();
+            assert_eq!(live_path(real.clone()), real, "a directory really named so stays as it is");
+            // The project folder was replaced in place: the stripped path exists again and resolves to the root.
+            let replaced = live_path(PathBuf::from(format!("{} (deleted)", root.display())));
+            assert!(same_project(&replaced, &root));
+            assert!(same_project(&root.join("views"), &root));
+            // Removed and not recreated: compared by text, the root itself or a folder inside it.
+            assert!(same_project(&root.join("old-server"), &root));
+            let link = base.join("current");
+            let _ = std::fs::remove_file(&link);
+            std::os::unix::fs::symlink(&root, &link).unwrap();
+            assert!(same_project(&root.join("old-server"), &link), "the root as resolved counts too");
+            // Another project, a sibling with a longer name and a removed folder elsewhere do not.
+            let other = base.join("other");
+            std::fs::create_dir_all(&other).unwrap();
+            std::fs::write(other.join("tokens.cssbrain"), "").unwrap();
+            assert!(!same_project(&other, &root));
+            assert!(!same_project(&base.join("app2"), &root));
+            assert!(!same_project(Path::new("/nonexistent-brain-release"), &root));
+            let _ = std::fs::remove_dir_all(&base);
         }
     }
 }

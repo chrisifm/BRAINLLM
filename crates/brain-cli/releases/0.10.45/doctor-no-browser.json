@@ -1,0 +1,24 @@
+{
+  "id": "doctor-no-browser",
+  "kind": "capability",
+  "title": "brain doctor --no-browser for parallel validation",
+  "why": "Doctor starts Chrome for tests and leaks, so parallel agents could only run check and build; --no-browser runs every other gate and leaves the browser for one final run.",
+  "changelog": [
+    "`brain doctor --no-browser` runs every gate except"
+  ],
+  "guide": "SPEC.md",
+  "apis": [
+    "brain doctor"
+  ],
+  "adopt": {
+    "file": "package.json",
+    "command": "npx brain doctor --no-browser",
+    "snippet": "npx brain doctor --no-browser --json"
+  },
+  "uses": [
+    {
+      "glob": "package.json",
+      "contains": "--no-browser"
+    }
+  ]
+}

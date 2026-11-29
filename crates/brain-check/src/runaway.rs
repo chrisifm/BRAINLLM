@@ -234,7 +234,8 @@ impl<'f> Walk<'f> {
         }
         let (stop, example) = match kind {
             Res::Interval => ("clearInterval", "fx(() => { const id = setInterval(tick, 1000); return () => clearInterval(id) })".to_string()),
-            Res::Timeout if name == "requestAnimationFrame" => ("cancelAnimationFrame", "fx(() => { const id = requestAnimationFrame(draw); return () => cancelAnimationFrame(id) })".to_string()),
+            // B0136: a top-level fx also runs on the server, which has no requestAnimationFrame; mounted() runs only in the browser.
+            Res::Timeout if name == "requestAnimationFrame" => ("cancelAnimationFrame", "mounted(() => { const id = requestAnimationFrame(draw); return () => cancelAnimationFrame(id) })".to_string()),
             Res::Timeout => ("clearTimeout", "fx(() => { const id = setTimeout(done, 3000); return () => clearTimeout(id) })".to_string()),
             Res::Listener => ("removeEventListener", "fx(() => { window.addEventListener('resize', fit); return () => window.removeEventListener('resize', fit) })".to_string()),
             Res::Subscribe | Res::Bus => ("unsubscribe", "fx(() => source.subscribe(update))".to_string()),
@@ -247,7 +248,8 @@ impl<'f> Walk<'f> {
             Ctx::Func => format!("`{name}` inside a function: nothing stops it when the component is removed"),
             Ctx::Fx(false) => format!("`{name}` inside `fx` without cleanup: it outlives the component"),
         };
-        self.out.push(("B0906", span, msg, format!("create it inside `fx` and return the cleanup (`{stop}`): `{example}`")));
+        let host = if example.starts_with("mounted") { "mounted" } else { "fx" };
+        self.out.push(("B0906", span, msg, format!("create it inside `{host}` and return the cleanup (`{stop}`): `{example}`")));
     }
 
     /// B0905 in the body of `f` (an `fx`, timer, listener or subscription callback).

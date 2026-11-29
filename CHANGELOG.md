@@ -26,6 +26,29 @@ Every npm package (`@christianirack/brainllm`, its seven native platform package
 - A clean clone builds after `cp .brain_env.example .brain_env` when brain.json sets `name` and `site`: B0720 no longer
   stops the build for an empty `PUBLIC_SITE_NAME` or `PUBLIC_SITE_URL` that brain.json covers, and its fix names that
   tracked source.
+- `npm create @christianirack/brainllm <app> --static` (or `--backend`) without the `--` npm needs creates the app
+  it names: npm keeps those flags as `npm_config_*`, and the creator now passes them on to `brain new`.
+- Two `brain build` runs in one app no longer overwrite each other's `dist/` and `.brain/`: a build waits for the one
+  holding `.brain/build.lock` and takes over a lock left by a build that crashed.
+- B0136 now also reports a top-level `fx` that reads a browser-only global as it runs (`localStorage`, `matchMedia`,
+  `requestAnimationFrame`, `navigator`, `scrollY`, `IntersectionObserver`…), which throws during server rendering and
+  left the page on its fallback; the fix points to `mounted()`.
+- The server sends the route's preload `link` header only on 200 pages and keeps the whole response head under 3 KiB,
+  counting CSP and cookies and dropping preload entries first; `brain deploy config nginx` sets
+  `proxy_buffer_size 16k`, so a redirect with a large head no longer turns into a 502.
+- A queue worker no longer stops when Postgres restarts: a connection reset, refused or closed while obtaining a
+  connection, before any claim SQL is sent, is retried with backoff within the existing 15-second budget and logged
+  with `retry: true`.
+- A plain `throw { status: 404, message, public: true }` (or 410) from `load()`, a guard or a streamed route answers
+  like `notFound()`/`gone()` with the 404 view; another plain 4xx answers its status with an info line instead of
+  `load failed` and `NODE_INTERNAL_ERROR`.
+- `brain run` and `brain start` recognize a previous brain of the same project whose working directory a deploy
+  removed (Linux reports it as `<path> (deleted)`), so it is stopped instead of blocking the port.
+
+### Added
+
+- `brain doctor --no-browser` runs every gate except the browser tests and leak watch, so several agents can
+  validate one app at once without starting Chrome; the report says `"partial": true` and is not the ship gate.
 
 ### Internal
 

@@ -1,0 +1,15 @@
+{
+  "id": "plain-404-object",
+  "kind": "fix",
+  "title": "A plain thrown { status: 404 } answers with the 404 view",
+  "why": "The SPEC form throw { status: 404, public: true } was logged as an internal error and answered the fail page instead of views/404.brain.",
+  "changelog": [
+    "like `notFound()`/`gone()` with the 404 view"
+  ],
+  "guide": "SPEC.md",
+  "affects": [
+    "views/**",
+    "server/**",
+    "lib/**"
+  ]
+}

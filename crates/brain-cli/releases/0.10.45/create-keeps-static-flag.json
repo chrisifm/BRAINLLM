@@ -1,0 +1,13 @@
+{
+  "id": "create-keeps-static-flag",
+  "kind": "fix",
+  "title": "npm create keeps --static and --backend without the extra --",
+  "why": "Without `--`, npm kept --static and the app was created as a server app, so authors had to recreate it with a local brain binary.",
+  "changelog": [
+    "the creator now passes them on to `brain new`"
+  ],
+  "guide": "README.md",
+  "apis": [
+    "npm create @christianirack/brainllm"
+  ]
+}
