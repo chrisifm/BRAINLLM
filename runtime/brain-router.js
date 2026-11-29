@@ -316,20 +316,13 @@ export function router(o = {}) {
     }
   }
 
-  // Brake: the same URL loaded more than 10 times in a second is a loop (a view whose mount navigates again), not a
-  // person; the address still changes but the view stays, once reported as B0919, so the tab does not burn a CPU.
-  let burst = { url: '', n: 0, t: 0 }, braked = false
-  const looping = u => {
-    const now = Date.now()
-    if (u !== burst.url || now - burst.t > 1000) burst = { url: u, n: 0, t: now }
-    if (++burst.n <= 10) return false
-    if (!braked) {
-      braked = true
-      const fix = 'a view navigates again while it mounts; write URL-only state with history.replaceState or urlState(), which never reload the view, and navigate only on user action'
-      const err = Object.assign(new Error(`navigation loop on ${new URL(u, location.href).pathname}: the router stopped reloading it; ${fix}`), { code: 'B0919', fix })
-      G.reportError ? G.reportError(err) : console.error(err)
-    }
-    return true
+  // Brake (B0919): one URL loaded more than 10 times in a second is a loop (a view navigating while it mounts), not a
+  // person; the address changes, the view stays. Kept tiny: the router ships on every page (budget.viewKB).
+  let lp = [0, 0, '']
+  const looping = (u, t = Date.now()) => {
+    lp = u === lp[2] && t - lp[1] < 1e3 ? [lp[0] + 1, lp[1], u] : [1, t, u]
+    if (lp[0] == 11) G.reportError?.(Object.assign(Error('B0919 navigation loop'), { code: 'B0919', fix: 'URL-only state: history.replaceState or urlState()' }))
+    return lp[0] > 10
   }
 
   const nav = G.navigation
