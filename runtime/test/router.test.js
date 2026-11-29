@@ -349,27 +349,6 @@ test('history.replaceState/pushState in the same document only change the addres
   delete globalThis.navigation
 })
 
-test('B0919: the same URL navigated more than 10 times in a second stops reloading and is reported once', async () => {
-  globalThis.location = new URL('http://x.test/a')
-  let h
-  globalThis.navigation = { currentEntry: { url: 'http://x.test/a' }, addEventListener: (t, f) => (h = f), removeEventListener() {}, navigate() {} }
-  page()
-  const reported = [], real = globalThis.reportError
-  globalThis.reportError = e => reported.push(e)
-  const r = router({ parse, hard: u => assert.fail('hard ' + u) })
-  const opts = []
-  for (let i = 0; i < 14; i++) h({ canIntercept: true, navigationType: 'push', destination: { url: 'http://x.test/b' }, intercept: o => opts.push(o) })
-  assert.equal(opts.length, 14) // every navigation is still intercepted (no full load) …
-  assert.equal(opts.filter(o => o.scroll === 'manual').length, 4) // … but from the 11th on the handler loads nothing
-  assert.equal(reported.length, 1)
-  assert.equal(reported[0].code, 'B0919')
-  assert.match(reported[0].fix, /history\.replaceState|urlState/)
-  if (real === undefined) delete globalThis.reportError
-  else globalThis.reportError = real
-  r.stop()
-  delete globalThis.navigation
-})
-
 test('BUILD #177: a recreated region script carries the current page nonce, not the one it came with', async () => {
   hist()
   const { m } = page()

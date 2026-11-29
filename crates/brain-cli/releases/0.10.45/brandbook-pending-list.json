@@ -1,0 +1,14 @@
+{
+  "id": "brandbook-pending-list",
+  "kind": "change",
+  "title": "Untouched brandbook drafts are listed under one notice per group",
+  "why": "A heading and the same pending-review paragraph for each of about 57 sections made the starter brandbook of a new app with a second language exceed the default budget.viewKB.",
+  "changelog": [
+    "lists untouched draft sections by title under one pending-review notice"
+  ],
+  "guide": "SPEC.md",
+  "affects": [
+    "views/brandbook.brain",
+    "design.brain.json"
+  ]
+}

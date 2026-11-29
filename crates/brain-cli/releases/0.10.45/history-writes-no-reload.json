@@ -2,14 +2,11 @@
   "id": "history-writes-no-reload",
   "kind": "fix",
   "title": "history.replaceState and pushState never reload the view",
-  "why": "A view that wrote ?key=value with history.replaceState while mounting re-mounted itself in a loop that kept a CPU core busy; free query keys can now be written directly, and a navigation loop stops with B0919.",
+  "why": "A view that wrote ?key=value with history.replaceState while mounting re-mounted itself in a loop that kept a CPU core busy; free query keys can now be written directly.",
   "changelog": [
     "no longer reload the view: the client router took them"
   ],
   "guide": "SPEC.md",
-  "codes": [
-    "B0919"
-  ],
   "affects": [
     "views/**",
     "comp/**",

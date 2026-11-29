@@ -193,6 +193,9 @@ fn render(root: &Path, book: &Value, deps: &mut Vec<PathBuf>) -> Result<String, 
     html.push_str("<li><a href=\"#brandbook-current-design\">Current design</a></li></ul></nav>");
     for (i,(group,entries)) in GROUPS.iter().enumerate() {
         html.push_str(&format!("<section id=\"brandbook-group-{i}\"><h2>{}</h2>",escape(group)));
+        // Untouched drafts are listed once per group under one status line: a heading and a repeated paragraph for each
+        // of ~70 sections made the starter page (HTML, view code and dictionary chunk) the heaviest route of a new app.
+        let mut pending = String::new();
         for (id,title,prompt) in *entries {
             let entry = sections.get(*id);
             let status = match entry { None => "draft", Some(value) => value["status"].as_str().ok_or_else(|| fail("each declared brandbook section needs an explicit string status"))? };
@@ -203,8 +206,8 @@ fn render(root: &Path, book: &Value, deps: &mut Vec<PathBuf>) -> Result<String, 
             // Default authoring instructions remain in the editable contract. Public drafts show their status,
             // not a second copy of the writing checklist. Authored decisions and evidence are always rendered.
             let untouched = status == "draft" && text == *prompt && entry.and_then(|value|value.get("evidence")).is_none_or(|value|value.as_array().is_some_and(|values|values.is_empty()));
-            let displayed = if untouched { "Content and evidence pending review." } else { text };
-            html.push_str(&format!("<h3 id=\"brandbook-{id}\">{}</h3><p>{}. {}</p>", escape(title),escape(status),escape(displayed)));
+            if untouched { pending.push_str(&format!("<li id=\"brandbook-{id}\">{}</li>", escape(title))); continue; }
+            html.push_str(&format!("<h3 id=\"brandbook-{id}\">{}</h3><p>{}. {}</p>", escape(title),escape(status),escape(text)));
             if let Some(value) = entry.and_then(|e| e.get("evidence")) {
                 let evidence = value.as_array().filter(|v|v.len() <= 8).ok_or_else(|| fail("brandbook evidence must be a list of at most 8 public source descriptions"))?;
                 if !evidence.is_empty() { html.push_str("<ul aria-label=\"Declared evidence\">"); }
@@ -216,6 +219,7 @@ fn render(root: &Path, book: &Value, deps: &mut Vec<PathBuf>) -> Result<String, 
                 if !evidence.is_empty() { html.push_str("</ul>"); }
             }
         }
+        if !pending.is_empty() { html.push_str(&format!("<p>draft. Content and evidence pending review.</p><ul>{pending}</ul>")); }
         html.push_str("</section>");
     }
     let (token_file, token_source) = crate::design::token_source(root).map_err(|message| fail(&message))?;

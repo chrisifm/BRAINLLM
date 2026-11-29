@@ -857,8 +857,8 @@ History API writes (2026-11-29): a Navigation API `navigate` event with `destina
 traverse or a hash change comes from `history.pushState`/`replaceState` (app code, `urlState`, the redirect bookkeeping
 in `load`); the router lets it commit untouched and runs `__brainURLRestore` in a microtask, so urlState cells follow.
 Before, it loaded the view, and a view that wrote its state to the URL on mount re-mounted itself ~30 times a second.
-Back/forward between router entries (traverse) still loads. A brake intercepts the 11th load of the same URL within one
-second with an empty handler and reports B0919 once per router.
+Back/forward between router entries (traverse) still loads. No loop brake: it cost ~170 compressed bytes on every
+page, and the cause it guarded (a history write taken for a navigation) is gone.
 Popup document policy (2026-11-04): `router()` captures whether the initial document head has the Google or Apple
 sign-in opt-in (`content="1"`). After parsing a navigation response, before disposing or swapping the view, a change
 in that opt-in triggers a full navigation in both the Navigation API and History paths. This also covers redirected,

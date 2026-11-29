@@ -316,15 +316,6 @@ export function router(o = {}) {
     }
   }
 
-  // Brake (B0919): one URL loaded more than 10 times in a second is a loop (a view navigating while it mounts), not a
-  // person; the address changes, the view stays. Kept tiny: the router ships on every page (budget.viewKB).
-  let lp = [0, 0, '']
-  const looping = (u, t = Date.now()) => {
-    lp = u === lp[2] && t - lp[1] < 1e3 ? [lp[0] + 1, lp[1], u] : [1, t, u]
-    if (lp[0] == 11) G.reportError?.(Object.assign(Error('B0919 navigation loop'), { code: 'B0919', fix: 'URL-only state: history.replaceState or urlState()' }))
-    return lp[0] > 10
-  }
-
   const nav = G.navigation
   if (nav && nav.addEventListener) {
     const h = e => {
@@ -338,7 +329,6 @@ export function router(o = {}) {
       if (e.cancelable && !leave()) return e.preventDefault()
       const to = e.destination.url, from = nav.currentEntry?.url
       if (G.__brainURLOnly?.(from || location.href, to)) return e.intercept({ focusReset: 'manual', handler: () => G.__brainURLRestore?.() })
-      if (looping(to)) return e.intercept({ focusReset: 'manual', scroll: 'manual', handler() {} })
       const shown = u => load(u).then(ok => ok && landed(u)) // the browser restores scroll; focus is ours (it would reset to body)
       if (!gs.length) return e.intercept({ focusReset: 'manual', handler: () => shown(to) })
       let g

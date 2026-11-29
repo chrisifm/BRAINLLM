@@ -46,13 +46,16 @@ Every npm package (`@christianirack/brainllm`, its seven native platform package
   removed (Linux reports it as `<path> (deleted)`), so it is stopped instead of blocking the port.
 - `history.replaceState`/`pushState` in the same document no longer reload the view: the client router took them for
   page navigations, so a view that wrote its state to the URL on mount re-mounted itself about 30 times a second (and a
-  server redirect was loaded twice). The same URL navigated more than 10 times in a second now stops and reports B0919.
+  server redirect was loaded twice).
 
 ### Changed
 
 - The starter icon set is an outline brain on the accent tile instead of the letter b: `brain new` writes it, and
   `brain upgrade --apply` swaps `public/favicon.svg`, `icon-192.png`, `icon-512.png` and `og.png` only where they are
   still the earlier starter default (an app's own icons stay), adding a missing icon when the app declares none.
+- The brandbook lists untouched draft sections by title under one pending-review notice per group instead of a
+  heading and the same paragraph for each one, so the starter page of a new app with a second language stays within
+  the default `budget.viewKB` (each title keeps its `#brandbook-<id>` anchor).
 
 ### Added
 

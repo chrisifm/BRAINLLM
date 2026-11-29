@@ -10,7 +10,8 @@ project includes /brandbook. Update it alongside brand, copy and UI changes rath
    unrelated design metadata and approved decisions. Do not put analytics IDs, secrets, private research or working files here.
 3. Each entry has `status`, `text` and optional `evidence` (a list of public source descriptions). Status is draft,
    proposed, approved, implemented or not-applicable. Default writing prompts stay in the editable contract;
-   untouched drafts show a brief pending-review notice. Customized text, statuses and evidence are rendered in full.
+   untouched drafts are listed by title under one pending-review notice per group (each keeps its `#brandbook-<id>`
+   anchor). Customized text, statuses and evidence are rendered in full.
    In multilingual projects, `brain add locale` / `brain fix` register generated messages and preserve their keys in
    `brandbook.messages`. Translate the normal locale files; keep that identity map. Check/build only read it, and
    the owned view placeholder stays empty. Later editorial changes receive the usual B1403 extraction edits.
