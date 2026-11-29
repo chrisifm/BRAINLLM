@@ -1,0 +1,17 @@
+{
+  "id": "persist-flush-on-exit",
+  "kind": "fix",
+  "title": "Persisted stores keep a change made right before leaving the page",
+  "why": "A persisted store change followed by an immediate reload or navigation was lost inside the 100 ms debounce; app workarounds that wait before leaving can be removed.",
+  "changelog": [
+    "flushes a write still waiting on its 100 ms debounce"
+  ],
+  "guide": "docs/INTERNALS.md",
+  "apis": [
+    "store"
+  ],
+  "affects": [
+    "**/*.brain",
+    "**/*.jsbrain"
+  ]
+}

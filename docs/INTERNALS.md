@@ -1835,7 +1835,9 @@ failure in a particular browser or CDN. GET responses retain fresh per-response 
 **4. Local storage** (RUNTIME, module `brain-persist.js`, loaded only when used)
 - `store(init, { persist: true })` saves the store to IndexedDB (localStorage below 4 KB), restores it before the
   first render, and versions it by the shape of `init`: a changed shape discards the old data instead of crashing.
-  Quota and private-mode errors fall back to memory and are reported once, never thrown.
+  Quota and private-mode errors fall back to memory and are reported once, never thrown. Writes are debounced
+  (100 ms); a write still pending is flushed on `pagehide` and on `visibilitychange` to hidden, so a change followed by
+  an immediate reload or navigation away is kept (`pagehide`, unlike `unload`, keeps the page bfcache-eligible).
 
 **5. Web Workers** (COMPILER + RUNTIME)
 - A module named `*.worker.jsbrain` (or `*.worker.js`) runs in a dedicated Web Worker; importing it gives the same

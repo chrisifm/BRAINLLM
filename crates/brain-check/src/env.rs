@@ -290,7 +290,12 @@ pub fn empty_keys(src: &str, file: &str, env: &str, process: &dyn Fn(&str) -> Op
         if v.trim().is_empty() && !f.optional_in(env, k) {
             let decl = f.sections.iter().find(|(n, _)| n == env).and_then(|(_, es)| es.iter().find(|e| &e.key == k)).or_else(|| f.shared.iter().find(|e| &e.key == k));
             let span = decl.map(|e| span_at(src, e.line, e.offset)).unwrap_or(Span { start: 0, end: 0, line: 1, col: 1 });
-            out.push(Diag::new("B0720", file, span, format!("variable `{k}` has no value in `{env}`"), format!("set `{k}=…` under `[{env}]` in .brain_env or in the host's environment; if the app works without it, declare it optional with `{k}?=` (a route or webhook whose secret is absent answers 503 until it is set, B0790)")));
+            let tracked = match k.as_str() {
+                "PUBLIC_SITE_NAME" => "; it is not a secret: `\"name\"` in brain.json (tracked by git) also covers it",
+                "PUBLIC_SITE_URL" => "; it is not a secret: `\"site\"` in brain.json (tracked by git) also covers it",
+                _ => "",
+            };
+            out.push(Diag::new("B0720", file, span, format!("variable `{k}` has no value in `{env}`"), format!("set `{k}=…` under `[{env}]` in .brain_env or in the host's environment; if the app works without it, declare it optional with `{k}?=` (a route or webhook whose secret is absent answers 503 until it is set, B0790){tracked}")));
         }
     }
     out

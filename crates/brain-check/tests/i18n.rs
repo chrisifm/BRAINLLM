@@ -79,6 +79,20 @@ fn b1403_fixed_text_only_with_two_locales() {
 }
 
 #[test]
+fn b1403_never_inserts_t_where_a_local_t_hides_it() {
+    // `brain add locale` applies these edits: `{t('…')}` inside `{#each … as t}` would call the item at run time.
+    let view = "<meta seo title=\"T\" description=\"D\">\n<script>\nlet items = sig([{ id: 1 }])\n</script>\n<main><ul>{#each items() as t (t.id)}<li>Shown per row</li>{/each}</ul><p>Shown once</p></main>";
+    let root = app("hidden-t", &["en", "es"], &[("i18n/en.json", EN), ("i18n/es.json", ES)]);
+    let d = check(&root, "views/home.brain", view);
+    let row = d.iter().find(|d| d.code == "B1403" && d.msg.contains("Shown per row")).unwrap_or_else(|| panic!("{d:#?}"));
+    assert!(row.edits.is_empty(), "{row:#?}");
+    assert!(row.fix.contains("rename the local `t`"), "{}", row.fix);
+    let once = d.iter().find(|d| d.code == "B1403" && d.msg.contains("Shown once")).unwrap_or_else(|| panic!("{d:#?}"));
+    assert_eq!(once.edits[0].text, "{t('home.shown_once')}");
+    assert!(!d.iter().any(|d| d.code == "B1403" && d.file.starts_with("i18n/") && d.msg.contains("shown_per_row")), "{d:#?}");
+}
+
+#[test]
 fn b1403_reads_script_literals_that_reach_a_person() {
     let two = app("script", &["en", "es"], &[("i18n/en.json", EN), ("i18n/es.json", ES)]);
     let view = "<meta seo title={t('nav.home')} description={t('nav.home')}>\n<script>\nlet status = 'Ready to go'\nconst mode = 'Edit mode'\nconst url = 'Some Path'\nlet tab = 'first'\nfunction save() { status = 'Saved it'; toast.send({ text: 'All done' }); if (confirm('Really remove?')) fetch(url) }\nexport async function load() { return { a: 'Server text' } }\n</script>\n<main><h1>{status}</h1><p title={mode}>{tab}</p><button on:click={save}>{t('nav.home')}</button>{#if mode === 'Edit mode'}<b>{t('nav.home')}</b>{/if}</main>";

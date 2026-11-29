@@ -35,7 +35,7 @@ test('the workflow gives contents: write only to the GitHub Release job, after a
   assert.ok(job, 'missing github-release job')
   assert.match(job, /contents: write/)
   assert.doesNotMatch(job, /id-token/)
-  assert.match(job, /needs: publish/)
+  assert.match(job, /needs: \[publish, registry-ready\]/)
   assert.match(job, /needs\.publish\.result == 'success'/)
   assert.match(job, /persist-credentials: false/)
   // the agreement check is the job's final step

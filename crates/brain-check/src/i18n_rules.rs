@@ -136,6 +136,80 @@ struct Var {
 /// Attributes whose text a person reads.
 const TEXT_ATTRS: &[&str] = &["placeholder", "title", "alt", "aria-label", "aria-description", "aria-placeholder", "aria-roledescription", "aria-valuetext", "label", "description", "help", "hint", "caption", "heading", "message", "empty"];
 
+/// Byte ranges where a local binding named `t` hides the translation function: a whole file for a top-level
+/// variable, function or prop, the body for an `{#each}` item or index, an `{:then}`/`{:catch}` binding or a slot name.
+fn t_hidden_ranges(c: &Component) -> Vec<(u32, u32)> {
+    let is_t = |id: &Ident| id.name == "t";
+    let mut out = Vec::new();
+    let top = c.props.iter().any(|p| p.name == "t")
+        || c.script.iter().any(|s| match s {
+            Stmt::Var(v) => v.decls.iter().any(|d| {
+                let mut names = Vec::new();
+                d.pat.bound_names(&mut names);
+                names.into_iter().any(is_t)
+            }),
+            Stmt::Func(f) => f.name.as_ref().is_some_and(is_t),
+            _ => false,
+        });
+    if top {
+        out.push((0, u32::MAX));
+        return out;
+    }
+    fn span_of(nodes: &[Node]) -> Option<(u32, u32)> {
+        Some((nodes.first()?.span().start, nodes.last()?.span().end))
+    }
+    fn visit(nodes: &[Node], out: &mut Vec<(u32, u32)>) {
+        for n in nodes {
+            match n {
+                Node::Element(e) => visit(&e.children, out),
+                Node::ComponentRef(e) => visit(&e.children, out),
+                Node::If(b) => {
+                    for br in &b.branches {
+                        visit(&br.body, out);
+                    }
+                    if let Some(o) = &b.otherwise {
+                        visit(o, out);
+                    }
+                }
+                Node::Each(b) => {
+                    let mut names = Vec::new();
+                    b.item.bound_names(&mut names);
+                    names.extend(b.index.iter());
+                    if names.iter().any(|id| id.name == "t") {
+                        out.extend(span_of(&b.body));
+                    }
+                    visit(&b.body, out);
+                    if let Some(e) = &b.empty {
+                        visit(e, out);
+                    }
+                }
+                Node::Await(b) => {
+                    visit(&b.pending, out);
+                    for br in b.then.iter().chain(b.catch.iter()) {
+                        let mut names = Vec::new();
+                        if let Some(p) = &br.binding {
+                            p.bound_names(&mut names);
+                        }
+                        if names.iter().any(|id| id.name == "t") {
+                            out.extend(span_of(&br.body));
+                        }
+                        visit(&br.body, out);
+                    }
+                }
+                Node::SlotScope(b) => {
+                    if b.names.iter().any(|id| id.name == "t") {
+                        out.extend(span_of(&b.body));
+                    }
+                    visit(&b.body, out);
+                }
+                Node::Text(_) | Node::Interp(_) | Node::Slot(_) => {}
+            }
+        }
+    }
+    visit(&c.template, &mut out);
+    out
+}
+
 /// Fixed texts of a component, in source order: `<meta seo>` title and description, text nodes merged with the
 /// interpolations around them into one sentence, readable attributes, and string literals in the value positions of
 /// markup expressions (`a ? 'x' : 'y'`, `a || 'x'`, `'x ' + a`, `` `x ${a}` ``).
@@ -708,6 +782,9 @@ impl Checker<'_> {
         // Not in app.brain: the shell is static HTML (B0132); its text belongs in views/_layout.brain.
         if i18n.multi() && c.kind == FileKind::Component && !c.file.ends_with(".test.brain") {
             let found = fixed_texts(c);
+            // Where a local `t` (loop item, await binding, slot name, script variable or prop) hides the translation
+            // function, an inserted `{t('key')}` would call it (`brain add locale` → «t is not a function»): no edit there.
+            let hidden = t_hidden_ranges(c);
             // While the default locale file is still `{}`, its insertions cannot compose in one `brain fix` round:
             // the template keeps its text until the file has entries, so no key ever falls back to its slug.
             let default_empty = i18n.default_file().is_some_and(|f| f.src[..f.close].trim_end().ends_with('{'));
@@ -716,7 +793,17 @@ impl Checker<'_> {
                 let mut new = Vec::new();
                 let call = keys.render(f, &c.src, &mut new);
                 let shown = call.split('\'').nth(1).unwrap_or_default().to_string();
-                let mut d = Diag::new("B1403", &c.file, f.span, format!("fixed text \"{}\" in a site with {} languages", crate::i18n::short(&f.msg), i18n.locales.len()), format!("move it to `{shown}` in every i18n/<locale>.json and write `{call}`"));
+                let shadowed = hidden.iter().any(|&(a, b)| f.span.start >= a && f.span.end <= b);
+                let fix = if shadowed {
+                    format!("rename the local `t` that hides the translation function here (for example `tItem`), then move the text to `{shown}` and write `{call}`")
+                } else {
+                    format!("move it to `{shown}` in every i18n/<locale>.json and write `{call}`")
+                };
+                let mut d = Diag::new("B1403", &c.file, f.span, format!("fixed text \"{}\" in a site with {} languages", crate::i18n::short(&f.msg), i18n.locales.len()), fix);
+                if shadowed {
+                    self.diags.push(d);
+                    continue;
+                }
                 if !default_empty {
                     d = d.edit(f.span.start, f.span.end, call);
                 }

@@ -1,0 +1,18 @@
+{
+  "id": "clean-clone-site-keys",
+  "kind": "fix",
+  "title": "A clean clone builds when brain.json names the site",
+  "why": "Copying .brain_env.example left PUBLIC_SITE_NAME and PUBLIC_SITE_URL empty and B0720 stopped the build even though brain.json already had name and site, so git deploys needed a hand-made file.",
+  "changelog": [
+    "A clean clone builds after"
+  ],
+  "guide": "docs/INTERNALS.md",
+  "codes": [
+    "B0720"
+  ],
+  "affects": [
+    ".brain_env",
+    ".brain_env.example",
+    "brain.json"
+  ]
+}

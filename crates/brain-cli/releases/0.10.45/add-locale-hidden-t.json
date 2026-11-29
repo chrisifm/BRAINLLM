@@ -1,0 +1,20 @@
+{
+  "id": "add-locale-hidden-t",
+  "kind": "fix",
+  "title": "brain add locale never writes t() where a local t hides it",
+  "why": "After brain add locale, text inside {#each items as t} became {t('key')}, which called the item and failed at run time.",
+  "changelog": [
+    "where a local `t` hides the translation function"
+  ],
+  "guide": "SPEC.md",
+  "codes": [
+    "B1403"
+  ],
+  "apis": [
+    "brain add locale",
+    "brain fix"
+  ],
+  "affects": [
+    "**/*.brain"
+  ]
+}

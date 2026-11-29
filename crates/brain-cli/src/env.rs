@@ -191,12 +191,21 @@ fn startup(root: &Path, src: &str) -> Vec<crate::compiler::Diag> {
     out
 }
 
-/// B0720 for `env`: a key with no value fails `brain build`/`brain start`.
+/// B0720 for `env`: a key with no value fails `brain build`/`brain start`. `PUBLIC_SITE_NAME` and `PUBLIC_SITE_URL`
+/// have a tracked, non-secret source in brain.json (`name`, `site`): when it is set, an empty key there is not an
+/// error, so a clean clone that copies `.brain_env.example` still builds.
 pub fn empty(root: &Path, env: &str) -> Vec<crate::compiler::Diag> {
-    match std::fs::read_to_string(root.join(FILE)) {
-        Ok(src) => brain_check::env::empty_keys(&src, FILE, env, &process),
-        Err(_) => Vec::new(),
-    }
+    let Ok(src) = std::fs::read_to_string(root.join(FILE)) else { return Vec::new() };
+    let seo = brain_seo::Config::load(root).ok();
+    let covered = |k: &str| match k {
+        "PUBLIC_SITE_NAME" => seo.as_ref().is_some_and(|c| c.name.as_deref().is_some_and(|n| !n.trim().is_empty())),
+        "PUBLIC_SITE_URL" => seo.as_ref().is_some_and(|c| c.site.is_some()),
+        _ => false,
+    };
+    brain_check::env::empty_keys(&src, FILE, env, &process)
+        .into_iter()
+        .filter(|d| !d.msg.split('`').nth(1).is_some_and(covered))
+        .collect()
 }
 
 /// `brain map --json`: key names per environment (never values).
@@ -364,6 +373,19 @@ mod tests {
         for u in ["https://acme.dev", "https://example.co", "https://myexample.com", "https://testing.io"] {
             assert!(!placeholder_origin(u), "{u}");
         }
+    }
+
+    #[test]
+    fn site_keys_from_brain_json_do_not_stop_a_clean_clone() {
+        // `cp .brain_env.example .brain_env` leaves the toolchain keys empty; brain.json is their tracked source.
+        let root = std::env::temp_dir().join(format!("brain-env-clone-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join(FILE), "PUBLIC_SITE_NAME=\nPUBLIC_SITE_URL=\nREQUIRED_TOKEN=\n").unwrap();
+        let keys = |root: &Path| empty(root, "production").into_iter().map(|d| d.msg.split('`').nth(1).unwrap_or_default().to_string()).collect::<Vec<_>>();
+        assert_eq!(keys(&root), ["PUBLIC_SITE_NAME", "PUBLIC_SITE_URL", "REQUIRED_TOKEN"]);
+        std::fs::write(root.join("brain.json"), "{ \"name\": \"Acme\", \"site\": \"https://acme.dev\" }\n").unwrap();
+        assert_eq!(keys(&root), ["REQUIRED_TOKEN"], "a secret still has to be set");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

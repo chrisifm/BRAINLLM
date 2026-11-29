@@ -1,0 +1,16 @@
+{
+  "id": "b0111-single-quote-fix",
+  "kind": "fix",
+  "title": "B0111 suggests a single-quoted text default for a str prop",
+  "why": "Applying the old fix literally put double quotes inside <meta props=\"…\"> and the file stopped parsing with B0003.",
+  "changelog": [
+    "B0111's fix for a `str` prop default suggests single quotes"
+  ],
+  "guide": "SPEC.md",
+  "codes": [
+    "B0111"
+  ],
+  "affects": [
+    "**/*.brain"
+  ]
+}

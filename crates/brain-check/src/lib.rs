@@ -682,7 +682,7 @@ impl<'a> Checker<'a> {
                 && let Expr::Ident(id) = default
             {
                 for d in self.diags[before..].iter_mut().filter(|d| d.code == "B0111") {
-                    d.fix = format!("a prop default is an expression: quote the text, `{}:str=\"{}\"`", p.name, id.name);
+                    d.fix = format!("a prop default is an expression: quote the text, `{}:str='{}'`", p.name, id.name);
                 }
             }
         }

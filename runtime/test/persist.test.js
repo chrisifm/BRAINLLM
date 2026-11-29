@@ -78,6 +78,26 @@ test('large state: IndexedDB plus a marker; restored before ready() resolves; sh
   assert.deepEqual(JSON.parse(ls.get('brain:p:p:big')).d, { items: [{ id: 1 }] })
 })
 
+test('page exit inside the debounce: pagehide flushes the pending write synchronously', async () => {
+  const listeners = {}
+  const realAdd = globalThis.addEventListener
+  globalThis.addEventListener = (type, f) => ((listeners[type] ||= []).push(f))
+  try {
+    const s = store({ n: 0 }, { persist: true }, 'p:exit')
+    await ready()
+    s.n = 7
+    await wait(0) // the effect ran, the 100 ms debounce has not
+    assert.equal(ls.has('brain:p:p:exit'), false)
+    for (const f of listeners.pagehide || []) f()
+    assert.deepEqual(JSON.parse(ls.get('brain:p:p:exit')).d, { n: 7 }) // written before the page goes away
+    s.n = 8
+    await wait()
+    assert.deepEqual(JSON.parse(ls.get('brain:p:p:exit')).d, { n: 8 }) // the debounce keeps working afterwards
+  } finally {
+    globalThis.addEventListener = realAdd
+  }
+})
+
 test('quota error: the store keeps working in memory and the error is reported once', async () => {
   reports.length = 0
   lsFail = Object.assign(new Error('The quota has been exceeded.'), { name: 'QuotaExceededError' })

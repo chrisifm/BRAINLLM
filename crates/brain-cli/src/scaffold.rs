@@ -395,7 +395,8 @@ fn add_template(root: &Path, kind: &str, name: &str, props: &str, blank: bool) -
     let class = kebab(&comp);
     let meta = if props.is_empty() { String::new() } else { format!("<meta props=\"{props}\">\n\n") };
     // every declared prop is rendered once (a placeholder to replace): a generated file passes check with no B1005
-    let names: Vec<&str> = props.split_whitespace().filter_map(|p| p.split(':').next()).filter(|n| !n.is_empty()).collect();
+    let tokens = split_props(&props)?;
+    let names: Vec<&str> = tokens.iter().filter_map(|p| p.split(':').next()).filter(|n| !n.is_empty()).collect();
     let uses = if names.is_empty() { String::new() } else { format!("  <p>{}</p>\n", names.iter().map(|n| format!("{{{n}}}")).collect::<Vec<_>>().join(" · ")) };
     let route = crate::map::route_of(&rel);
     let body = match kind {
@@ -862,7 +863,8 @@ fn write_test(root: &Path, comp: &Path) -> Result<PathBuf, String> {
 /// Validates `name:type[?][=default] ...` (SPEC §1) and returns it normalized.
 pub fn validate_props(props: &str) -> Result<String, String> {
     let mut out = Vec::new();
-    for p in props.split_whitespace() {
+    for p in split_props(props)? {
+        let p = p.as_str();
         let (decl, default) = p.split_once('=').map_or((p, None), |(a, b)| (a, Some(b)));
         let Some((name, ty)) = decl.split_once(':') else {
             return Err(format!("prop `{p}` has no type; fix: `{decl}:str` (types: {})", TYPES.join(" ")));
@@ -897,11 +899,69 @@ pub fn validate_props(props: &str) -> Result<String, String> {
             return Err(format!("invalid prop name `{name}`; fix: camelCase, starting with a letter"));
         }
         out.push(match default {
-            Some(d) => format!("{name}:{canonical}={d}"),
+            Some(d) => format!("{name}:{canonical}={}", attr_safe_default(base, d)),
             None => format!("{name}:{canonical}"),
         });
     }
     Ok(out.join(" "))
+}
+
+/// Splits `--props` on whitespace outside quotes and brackets: `label:str='Copy prompt'` stays one prop.
+fn split_props(props: &str) -> Result<Vec<String>, String> {
+    let (mut out, mut cur, mut quote, mut depth, mut escaped) = (Vec::new(), String::new(), None::<char>, 0i32, false);
+    for c in props.chars() {
+        match quote {
+            Some(_) if escaped => {
+                escaped = false;
+                cur.push(c);
+            }
+            Some(q) => {
+                if c == '\\' {
+                    escaped = true;
+                } else if c == q {
+                    quote = None;
+                }
+                cur.push(c);
+            }
+            None if c.is_whitespace() && depth == 0 => {
+                if !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                }
+            }
+            None => {
+                match c {
+                    '\'' | '"' | '`' => quote = Some(c),
+                    '[' | '{' | '(' => depth += 1,
+                    ']' | '}' | ')' => depth -= 1,
+                    _ => {}
+                }
+                cur.push(c);
+            }
+        }
+    }
+    if let Some(q) = quote {
+        return Err(format!("unclosed {q} in --props `{}`; fix: close the quote, e.g. `label:str='Copy prompt'`", props.trim()));
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    Ok(out)
+}
+
+/// The props land inside `<meta props="…">`: a double-quoted text default becomes single-quoted, and a bare word for a
+/// `str` prop (`label:str=Copy`, which would compile to an undeclared name, B0111) becomes the quoted text.
+fn attr_safe_default(base: &str, d: &str) -> String {
+    let single = |text: &str| format!("'{}'", text.replace('\'', "\\'"));
+    if d.len() >= 2 && d.starts_with('"') && d.ends_with('"') {
+        return single(&d[1..d.len() - 1]);
+    }
+    let bare_word = d.chars().next().is_some_and(|c| c.is_alphabetic() || c == '_')
+        && d.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-')
+        && !matches!(d, "true" | "false" | "null" | "undefined");
+    if base == "str" && bare_word {
+        return single(d);
+    }
+    d.to_string()
 }
 
 const TOKENS_CSS: &str = include_str!("templates/tokens.cssbrain");
@@ -1198,6 +1258,12 @@ mod tests {
         assert!(validate_props("value:str?~").unwrap_err().contains("value:str~?"));
         assert!(validate_props("value:str~~").is_err());
         assert!(validate_props("v:bool~?=false").unwrap_err().contains("v:bool~=false"));
+        // Quoted defaults keep their spaces and land single-quoted inside `<meta props="…">`.
+        assert_eq!(validate_props("text:str label:str='Copy prompt'").unwrap(), "text:str label:str='Copy prompt'");
+        assert_eq!(validate_props("label:str=\"Copy\"").unwrap(), "label:str='Copy'");
+        assert_eq!(validate_props("label:str=Copy").unwrap(), "label:str='Copy'");
+        assert_eq!(validate_props("n:num=0 tags:list=['a b', 'c']").unwrap(), "n:num=0 tags:list=['a b', 'c']");
+        assert!(validate_props("label:str='Copy").unwrap_err().contains("unclosed"));
     }
 
     /// A component generated with a bindable prop passes its own check (the prop is accepted by `<meta props>`).

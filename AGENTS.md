@@ -5,7 +5,9 @@
   `node scripts/privacy-audit.mjs --history` must pass before any push, tag or release.
 - Changing the framework: read `CONTRIBUTING.md` fully, then the `docs/INTERNALS.md` section you touch.
 - Writing an app with BRAINLLM: read `SPEC.md` (or run `brain spec`); nothing outside it exists.
-- Before finishing: `cargo test --workspace && npm test --prefix runtime && node bench/fixtures-check.mjs && scripts/check-english.sh`.
+- Builds and tests run on GitHub, not on the author's computer: the `verify` workflow runs `cargo test --workspace`,
+  `npm test --prefix runtime`, `node bench/fixtures-check.mjs` and the rest of the gate on every push. Locally run only
+  the text checks (`node scripts/privacy-audit.mjs`, `scripts/check-english.sh`), push, and fix what CI reports.
 - Changes that affect what app authors write: run the LLM gate (`node bench/llm/gate.mjs`).
 - Never add third-party parsers/bundlers/minifiers. Never merge or publish packages automatically.
 - Framework defects and measurable improvements may be fixed while building an app: follow `docs/EVOLUTION.md`.

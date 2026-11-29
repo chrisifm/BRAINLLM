@@ -299,7 +299,7 @@ fn prop_default_with_an_undeclared_name_is_b0111_and_says_to_quote_text() {
     let c = brain_parse::parse(src, Path::new("comp/x.brain")).unwrap();
     let d = brain_check::check(&c, &Ctx::default());
     let hit = d.iter().find(|d| d.code == "B0111").unwrap_or_else(|| panic!("{d:?}"));
-    assert!(hit.fix.contains("kind:str=\"complaint\""), "{}", hit.fix);
+    assert!(hit.fix.contains("kind:str='complaint'"), "{}", hit.fix);
     assert!(!codes("<meta props=\"kind:str='complaint' n:num=1 a:list=[]\">\n<p>{kind}{n}{a.length}</p>\n").contains(&"B0111"));
 }
 

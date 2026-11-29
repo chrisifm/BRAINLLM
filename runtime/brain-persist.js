@@ -1,6 +1,8 @@
 // BRAINLLM store persistence (INTERNALS §35.4), loaded on demand by `store(init, { persist: true })` (brain-ch.js).
 // brain-ch restores small states from localStorage synchronously; this module restores large ones from IndexedDB and
 // writes every change (debounced 100 ms): below 4 KB to localStorage, above to IndexedDB with a marker in localStorage.
+// A write still waiting on the debounce is flushed when the page is hidden or unloaded (pagehide, visibilitychange), so
+// a change followed by an immediate reload or navigation away is not lost; the localStorage part is synchronous.
 // Records carry the shape version `v`; another shape is discarded. Quota or private-mode errors switch that store to
 // memory and are reported once (reportError → brain-err), never thrown.
 import { _rt, fx } from './brain.js'
@@ -34,7 +36,7 @@ export async function persist({ key, v, big, apply, snap, S, base }) {
     } catch (e) {
       report(e)
     }
-  let t = null, inIdb = big
+  let t = null, pending = null, inIdb = big
   const write = async j => {
     if (mem) return
     try {
@@ -51,15 +53,26 @@ export async function persist({ key, v, big, apply, snap, S, base }) {
       report(e)
     }
   }
+  const flush = () => {
+    if (pending === null) return
+    clearTimeout(t)
+    const j = pending
+    pending = null
+    write(j)
+  }
+  if (G.addEventListener) {
+    G.addEventListener('pagehide', flush)
+    G.addEventListener('visibilitychange', () => G.document && G.document.visibilityState === 'hidden' && flush())
+  }
   I.root(() =>
     fx(() => {
       const d = {}
       for (const k in S) d[k] = S[k].v // tracks every field
       const j = JSON.stringify(d)
       if (j === last) return
-      last = j
+      last = pending = j
       clearTimeout(t)
-      t = setTimeout(() => write(last), WAIT)
+      t = setTimeout(flush, WAIT)
     })
   )
 }

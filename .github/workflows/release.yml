@@ -227,8 +227,41 @@ jobs:
 
 
   # The GitHub Release comes from the same CHANGELOG section npm users read; npm is already public at this point.
-  github-release:
+  # npm lists a version, serves its tarball and moves dist-tags.latest minutes apart (one packument took ~8 min). The
+  # registry checks start only once all three are visible anonymously, instead of failing and needing a manual rerun.
+  registry-ready:
     needs: publish
+    if: always() && needs.publish.result == 'success'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    env:
+      PUBLIC_VERSION: ${{ needs.publish.outputs.version }}
+    steps:
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Wait until the exact version, its tarballs and npm latest are public
+        shell: bash
+        run: |
+          set -uo pipefail
+          v="$PUBLIC_VERSION"
+          ready() {
+            for n in brainllm create-brainllm create-brainll; do
+              [ "$(npm view "@christianirack/$n@$v" version --prefer-online 2>/dev/null)" = "$v" ] || return 1
+              [ "$(curl -s -o /dev/null -w '%{http_code}' -H 'Cache-Control: no-cache' "https://registry.npmjs.org/@christianirack/$n/-/$n-$v.tgz")" = 200 ] || return 1
+            done
+            [ "$(npm view @christianirack/brainllm dist-tags.latest --prefer-online 2>/dev/null)" = "$v" ]
+          }
+          for i in $(seq 1 60); do
+            if ready; then echo "registry ready after $(( (i - 1) * 20 )) s"; exit 0; fi
+            sleep 20
+          done
+          echo "::error::npm still does not serve $v (version, tarballs and latest) after 20 minutes"
+          exit 1
+
+  github-release:
+    needs: [publish, registry-ready]
     if: always() && needs.publish.result == 'success'
     runs-on: ubuntu-22.04
     timeout-minutes: 15
@@ -270,8 +303,8 @@ jobs:
           node npm/github-release.mjs agree "$PUBLIC_VERSION" "${found_tag:--}" "${npm_latest:--}" "${found_release:--}"
 
   registry-smoke:
-    needs: publish
-    if: always() && needs.publish.result == 'success'
+    needs: [publish, registry-ready]
+    if: always() && needs.publish.result == 'success' && needs.registry-ready.result == 'success'
     permissions:
       contents: read
     strategy:

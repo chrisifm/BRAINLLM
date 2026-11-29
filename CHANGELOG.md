@@ -9,6 +9,30 @@ Every npm package (`@christianirack/brainllm`, its seven native platform package
 
 ## [Unreleased]
 
+## [0.10.45] - 2026-11-29
+
+### Fixed
+
+- B0111's fix for a `str` prop default suggests single quotes (`label:str='Copy'`): the double-quoted form it
+  suggested sits inside `<meta props="…">` and failed with B0003.
+- `brain add comp|view|ui --props` keeps a quoted default with spaces as one prop (`label:str='Copy prompt'`), writes
+  a double-quoted default with single quotes and quotes a bare word given to a `str` prop, instead of splitting on
+  every space and failing with «prop has no type».
+- `brain add locale` (B1403's edits) no longer writes `{t('…')}` where a local `t` hides the translation function:
+  inside an `{#each … as t}` item, an await binding, a slot name, a script variable or a prop, B1403 asks to rename the
+  local first.
+- `store(init, { persist: true })` flushes a write still waiting on its 100 ms debounce on `pagehide` and when the page
+  is hidden, so a change followed by an immediate reload or navigation away is kept.
+- A clean clone builds after `cp .brain_env.example .brain_env` when brain.json sets `name` and `site`: B0720 no longer
+  stops the build for an empty `PUBLIC_SITE_NAME` or `PUBLIC_SITE_URL` that brain.json covers, and its fix names that
+  tracked source.
+
+### Internal
+
+- The release workflow waits until npm serves the exact version, its tarballs and `latest` before the registry smoke
+  test and the GitHub Release agreement check, instead of failing and needing a manual rerun.
+- AGENTS.md states that builds and tests run on GitHub CI; contributors run only the text checks locally.
+
 ## [0.10.44] - 2026-11-22
 
 ### Fixed

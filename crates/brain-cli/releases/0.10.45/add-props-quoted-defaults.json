@@ -1,0 +1,17 @@
+{
+  "id": "add-props-quoted-defaults",
+  "kind": "fix",
+  "title": "brain add --props keeps quoted defaults with spaces",
+  "why": "A default such as label:str='Copy prompt' was split on its space and the command failed, so authors had to edit the generated file by hand.",
+  "changelog": [
+    "keeps a quoted default with spaces as one prop"
+  ],
+  "guide": "SPEC.md",
+  "apis": [
+    "brain add"
+  ],
+  "affects": [
+    "comp/**",
+    "views/**"
+  ]
+}
