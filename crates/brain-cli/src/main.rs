@@ -2167,7 +2167,8 @@ impl BuildLock {
     #[cfg(unix)]
     fn alive(pid: u32) -> bool {
         // signal 0 only checks: EPERM means the process exists under another user
-        unsafe { libc::kill(pid as libc::pid_t, 0) == 0 } || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+        let delivered = unsafe { libc::kill(pid as libc::pid_t, 0) } == 0;
+        delivered || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
     }
 
     #[cfg(not(unix))]
