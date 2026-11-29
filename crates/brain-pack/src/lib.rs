@@ -2137,7 +2137,16 @@ fn build_inner_with_options(
         // Islands (INTERNALS §6.1): prerendered interactive view → its root element is followed by
         // `<script type="b/state">` and the page only calls hydrate(); the view chunk loads on the first event.
         // This also survives client-side navigation (router swaps the region, hydrate listens on document).
-        let mut script = p.script.replace(PROPS, &props);
+        // A prerendered page that mounts on load reads its props from a JSON block, never from the module script: the
+        // script is then the same on every page of the view and the CSP needs one hash for it, not one per page (a
+        // 1442-page site put 82 KB of hashes in every response's header, which HTTP/2 clients dropped as empty pages)
+        let props_block = !p.ssr && props != "{}" && p.script.contains(PROPS) && p.script.contains("const e=document.getElementById('brain-view');");
+        let read_props = "const e=document.getElementById('brain-view'),P=JSON.parse(document.getElementById('brain-props').textContent);";
+        let mut script = if props_block {
+            p.script.replace("const e=document.getElementById('brain-view');", read_props).replace(PROPS, "P")
+        } else {
+            p.script.replace(PROPS, &props)
+        };
         let mut body_html = body_html;
         if p.ssr {
             // server.mjs fills the markers (RUNTIME #98 contract); the mount reads the props before clearing the region
@@ -2157,6 +2166,10 @@ fn build_inner_with_options(
             } else {
                 warnings.push(format!("{}: no island root found; the page mounts on load instead", p.view));
             }
+        }
+        if props_block && script.contains(read_props) {
+            // inside the region, before the script: the mount reads it, then clears the region (the router swaps both)
+            body_html.push_str(&format!("<script type=\"application/json\" id=\"brain-props\">{props}</script>"));
         }
         let zero_js = zero_routes.contains(&p.route);
         if script.is_empty() && hydrate_everywhere && !zero_js {
@@ -2573,11 +2586,16 @@ fn build_inner_with_options(
         *manifest = manifest.replacen("{\"v\":1,", &format!("{{\"v\":1,\"errorFallback\":{},", error_fallback::metadata(&input.root)), 1);
     }
     // measuring skips it: the signature changes on every edit and would show as noise in every page's bytes
-    let applied = if measure { cache::Applied { warnings: vec![], build_hash: String::new() } } else { cache::apply_with_layout(&input.root, &cache::CacheCfg { base: base.clone(), ext: (if ext == Ext::Brain { "brain" } else { "web" }).into(), ..input.cache.clone() }, &refs, &post_csp, &mut files, &mut public_bin, &asset_layout, &immutable) };
+    let applied = if measure { cache::Applied { warnings: vec![], build_hash: String::new(), csp: (0, 0) } } else { cache::apply_with_layout(&input.root, &cache::CacheCfg { base: base.clone(), ext: (if ext == Ext::Brain { "brain" } else { "web" }).into(), ..input.cache.clone() }, &refs, &post_csp, &mut files, &mut public_bin, &asset_layout, &immutable) };
     if files.contains_key("_brain/redirect-capabilities.json") {
         for path in ["_redirects","_brain/nginx.conf","_brain/Caddyfile","_brain/redirects.nginx","_brain/redirects.caddy"] {files.remove(path);}
     }
 
+    // the host configs (`_headers`, nginx.conf, Caddyfile) send the policy on every page: never publish one that HTTP/2
+    // clients drop (without host files the app's own server config decides)
+    if asset_layout.host_files && let Some(error) = cache::csp_too_large(applied.csp.0, applied.csp.1) {
+        return Err(error);
+    }
     warnings.extend(applied.warnings);
     let signature = applied.build_hash.clone();
     if sentry_enabled && !measure { sentry::write_private(&input.root,&signature,&sentry_artifacts)?; }

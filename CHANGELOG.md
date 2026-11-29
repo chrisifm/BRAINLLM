@@ -11,6 +11,10 @@ Every npm package (`@christianirack/brainllm`, its seven native platform package
 
 ### Fixed
 
+- A large static site no longer serves empty pages over HTTP/2: each prerendered page that mounted on load put its
+  props in its own inline script, so the Content-Security-Policy listed one hash per page (82 KB for 1442 pages, a
+  header HTTP/2 clients and proxies drop). Props now travel in a `<script type="application/json">` block and every
+  page of a view shares one mount script; a host policy over 32 KB stops `brain build` instead of reaching production.
 - Large static sites build much faster: public asset URLs are rewritten in one pass over each page instead of one copy
   of the page per asset and delimiter, the service worker's precache list no longer orders every link of a page, and
   precompression uses one thread per core up to 8 (`BRAIN_COMPRESS_WORKERS` fixes the count). Its cache keeps up to

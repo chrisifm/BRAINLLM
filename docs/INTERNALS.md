@@ -859,6 +859,13 @@ failure message, so a stuck view is killed after 60 s and named (route, page k o
 whole serial run, which stopped a 1442-page site whose views all settled. Over 100 pages, contiguous slices of jobs run
 in one process per 100 pages, up to 4 (`std::thread::scope`, results merged in job order); module state was never shared on purpose
 between pages (`__brainIds` only marks a new page, so instance ids do not depend on the slice).
+Static CSP size (2026-11-29): the host configs send one policy that hashes every distinct inline script of the site,
+because a page's scripts must still run after a client-side navigation from any other page (per-page policies would
+break the router). A prerendered page that mounts on load used to inline its `load` props in the module script, one
+hash per page: a 1442-page site sent an 82 KB header that HTTP/2 clients and proxies turned into empty pages. Its props
+now travel in `<script type="application/json" id="brain-props">` (as SSR pages already did) and the mount reads them
+before clearing the region, so a view has one mount script; `cache::csp_too_large` stops a build whose policy passes
+32 KB.
 Large-site build phases (2026-11-29): `cache::rewrite` (public asset URLs, and every output file under `staticOutput`
 relocation) is one pass: an opening byte starts a token that ends at the first closing byte and is looked up whole,
 bounded by the longest key; keys that hold such bytes keep the per-key scan (equivalence test against the old

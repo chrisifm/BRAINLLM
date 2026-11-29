@@ -156,6 +156,20 @@ pub struct Applied {
     pub warnings: Vec<String>,
     /// Content hash of the whole build (the worker's cache name and the pages' strong ETag).
     pub build_hash: String,
+    /// The Content-Security-Policy header every page answers with, and how many inline script hashes it lists.
+    pub csp: (usize, usize),
+}
+
+/// Largest Content-Security-Policy header a build may publish. The static policy lists every distinct inline script
+/// of the site (a page's scripts must still run after a client-side navigation from any other page); an 82 KB header
+/// made HTTP/2 clients and proxies return empty pages, while 43 KB still passed, so the build stops well below that.
+pub const CSP_HEADER_LIMIT: usize = 32 * 1024;
+
+/// The build error for a policy over `CSP_HEADER_LIMIT`, or None.
+pub fn csp_too_large(bytes: usize, hashes: usize) -> Option<String> {
+    (bytes > CSP_HEADER_LIMIT).then(|| format!(
+        "the Content-Security-Policy header would be {bytes} bytes ({hashes} inline script hashes, limit {CSP_HEADER_LIMIT}): HTTP/2 clients and proxies drop responses with headers this large and the pages arrive empty; fix: keep inline scripts the same on every page (per-page data goes in a <script type=\"application/json\"> block, as BRAINLLM's own page props do), or render those pages per request, where the policy uses a nonce"
+    ))
 }
 
 /// A page as the cache pass sees it.
@@ -470,7 +484,7 @@ pub(crate) fn apply_with_layout(root: &Path, cfg: &CacheCfg, pages: &[PageRef], 
             else {*source=source.lines().filter(|line|!line.contains("X-Generated-By") && line.trim()!=brain_lex::branding::HASH).map(|line|line.replacen("# BRAINLLM build ","# Build ",1)).collect::<Vec<_>>().join("\n");source.push('\n');}
         }
     }
-    Applied { warnings, build_hash }
+    Applied { warnings, build_hash, csp: (policy.len(), inline.len()) }
 }
 
 /// First lines of `_headers` when dist/ holds server code (`server.mjs`, `_server/`).
@@ -1711,5 +1725,15 @@ mod rewrite_tests {
         assert_eq!(super::rewrite("<img src=\"/a.png\">", &BTreeMap::new()), "<img src=\"/a.png\">");
         let long = format!("<p>{}</p><img src=\"/a.png\">", "=/a".repeat(20_000));
         assert_eq!(super::rewrite(&long, &hashed), reference(&long, &hashed));
+    }
+}
+
+#[cfg(test)]
+mod csp_limit_tests {
+    #[test]
+    fn a_policy_past_the_limit_stops_the_build_with_the_cause() {
+        assert!(super::csp_too_large(6_000, 90).is_none() && super::csp_too_large(super::CSP_HEADER_LIMIT, 1).is_none());
+        let e = super::csp_too_large(82_368, 1442).expect("an 82 KB header is refused");
+        assert!(e.contains("82368 bytes") && e.contains("1442 inline script hashes") && e.contains("application/json"), "{e}");
     }
 }
