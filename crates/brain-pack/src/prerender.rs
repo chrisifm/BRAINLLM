@@ -75,8 +75,33 @@ mod headline_tests {
     }
 }
 
-/// Upper bound for the whole prerender run.
-const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+/// Upper bound for one page of the prerender (one view's `paths()` in paths mode): a view that keeps work pending at
+/// mount is stopped here and named. The run itself has no fixed bound: it grows with the site (one 120 s bound for the
+/// whole run stopped a 1442-page site on a loaded server) and ends because every page does (INTERNALS §25).
+/// `BRAIN_PRERENDER_PAGE_TIMEOUT_S` (1..=3600) raises it for a page that is slow but finite.
+const PAGE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+/// Pages per prerender process: a larger site is split across up to MAX_WORKERS processes (each copies the chunks once).
+const PAGES_PER_WORKER: usize = 100;
+const MAX_WORKERS: usize = 4;
+
+fn page_timeout() -> std::time::Duration {
+    std::env::var("BRAIN_PRERENDER_PAGE_TIMEOUT_S")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|s| (1..=3600).contains(s))
+        .map_or(PAGE_TIMEOUT, std::time::Duration::from_secs)
+}
+
+/// How many processes render `pages`: one per PAGES_PER_WORKER pages, at most MAX_WORKERS and the machine's cores.
+/// `BRAIN_PRERENDER_WORKERS` (1..=16) fixes the count (1 keeps a busy server to one core).
+fn workers(pages: usize) -> usize {
+    let fixed = std::env::var("BRAIN_PRERENDER_WORKERS").ok().and_then(|v| v.trim().parse::<usize>().ok()).filter(|n| (1..=16).contains(n));
+    let n = fixed.unwrap_or_else(|| {
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+        pages.div_ceil(PAGES_PER_WORKER).min(MAX_WORKERS).min(cores)
+    });
+    n.clamp(1, pages.max(1))
+}
 
 const SCRIPT: &str = r#"
 import * as M from 'node:module'
@@ -95,7 +120,8 @@ for await (const c of process.stdin) input += c
 const out = []
 if (mode === 'paths') {
   // one entry per view: its params, one URL-encoded object per line
-  for (const j of JSON.parse(input)) {
+  for (const [n, j] of JSON.parse(input).entries()) {
+    process.stderr.write('\u0001' + n + '\n') // progress: the build's clock restarts for each view
     try {
       const S = await import(j.server)
       const list = typeof S.paths === 'function' ? await S.paths() : []
@@ -109,7 +135,8 @@ if (mode === 'paths') {
 }
 const { install } = await import(pathToFileURL(shim).href)
 const enc = seo => Object.entries(seo || {}).filter(([, v]) => v != null && v !== '').map(([k, v]) => k + '\u001f' + (typeof v === 'object' ? JSON.stringify(v) : String(v))).join('\u001e')
-for (const j of JSON.parse(input)) {
+for (const [n, j] of JSON.parse(input).entries()) {
+  process.stderr.write('\u0001' + n + '\n') // progress: the build's clock restarts for each page
   const doc = install()
   const root = doc.createElement('div')
   try {
@@ -221,9 +248,9 @@ fn json_str(s: &str) -> String {
 }
 
 /// Runs the prerender script in `mode` ("render" or "paths") over a temporary copy of the `_b/` chunks, feeding
-/// `input` on stdin; returns stdout. Killed after TIMEOUT.
-fn node(files: &BTreeMap<String, String>, shim: &str, mode: &str, input: &str) -> Result<String, String> {
-    node_with(files, shim, &Aux::default(), mode, input)
+/// `input` on stdin; returns stdout. Killed when one job (named by `labels`, in input order) exceeds the page bound.
+fn node(files: &BTreeMap<String, String>, shim: &str, mode: &str, input: &str, labels: &[String]) -> Result<String, String> {
+    node_with(files, shim, &Aux::default(), mode, input, labels)
 }
 
 /// RUNTIME modules the render script imports unminified, written next to dom.js.
@@ -235,7 +262,7 @@ pub struct Aux<'a> {
     pub hydrate: Option<&'a str>,
 }
 
-fn node_with(files: &BTreeMap<String, String>, shim: &str, aux: &Aux, mode: &str, input: &str) -> Result<String, String> {
+fn node_with(files: &BTreeMap<String, String>, shim: &str, aux: &Aux, mode: &str, input: &str, labels: &[String]) -> Result<String, String> {
     static RUN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let run = RUN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let tmp = std::env::temp_dir().join(format!("brain-prerender-{}-{mode}-{run}-{}", std::process::id(), crate::content_hash(input)));
@@ -277,8 +304,8 @@ fn node_with(files: &BTreeMap<String, String>, shim: &str, aux: &Aux, mode: &str
         .spawn()
         .map_err(|e| format!("prerender needs Node ({e}); fix: install Node 22+ or set BRAIN_NODE"))?;
     child.stdin.take().unwrap().write_all(input.as_bytes()).map_err(|e| e.to_string())?;
-    // Read both pipes on threads and poll the child, so a view that never settles is killed after TIMEOUT instead of
-    // hanging `brain build` (INTERNALS §25: every command terminates).
+    // Read both pipes on threads and poll the child, so a view that never settles is killed after the page bound instead
+    // of hanging `brain build` (INTERNALS §25: every command terminates).
     let drain = |r: Option<Box<dyn std::io::Read + Send>>| {
         std::thread::spawn(move || {
             let mut b = Vec::new();
@@ -289,21 +316,58 @@ fn node_with(files: &BTreeMap<String, String>, shim: &str, aux: &Aux, mode: &str
         })
     };
     let out_t = drain(child.stdout.take().map(|r| Box::new(r) as Box<dyn std::io::Read + Send>));
-    let err_t = drain(child.stderr.take().map(|r| Box::new(r) as Box<dyn std::io::Read + Send>));
+    // stderr carries one progress line per job ("\u{1}<index>"): the clock restarts for each page, and the rest of
+    // stderr is kept for the failure message
     let start = std::time::Instant::now();
+    let progress = std::sync::Arc::new(std::sync::Mutex::new((start, 0usize)));
+    let err_t = {
+        let progress = progress.clone();
+        let stderr = child.stderr.take();
+        std::thread::spawn(move || {
+            let mut kept = Vec::new();
+            if let Some(stderr) = stderr {
+                let mut reader = std::io::BufReader::new(stderr);
+                let mut line = Vec::new();
+                loop {
+                    line.clear();
+                    match std::io::BufRead::read_until(&mut reader, b'\n', &mut line) {
+                        Ok(0) | Err(_) => break,
+                        Ok(_) => {}
+                    }
+                    match line.iter().position(|b| *b == 1) {
+                        Some(at) => {
+                            kept.extend_from_slice(&line[..at]);
+                            if let Some(n) = std::str::from_utf8(&line[at + 1..]).ok().and_then(|s| s.trim().parse::<usize>().ok()) {
+                                if let Ok(mut p) = progress.lock() {
+                                    *p = (std::time::Instant::now(), n);
+                                }
+                            }
+                        }
+                        None => kept.extend_from_slice(&line),
+                    }
+                }
+            }
+            kept
+        })
+    };
+    let limit = page_timeout();
     let status = loop {
         match child.try_wait().map_err(|e| e.to_string())? {
             Some(s) => break s,
-            None if start.elapsed() > TIMEOUT => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = std::fs::remove_dir_all(&tmp);
-                return Err(format!(
-                    "prerender did not finish in {} s; fix: a view keeps work pending at mount (an unresolved load or an endless timer); check the views changed last with `brain run` and the browser console",
-                    TIMEOUT.as_secs()
-                ));
+            None => {
+                let (since, job) = progress.lock().map(|p| *p).unwrap_or((start, 0));
+                if since.elapsed() > limit {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = std::fs::remove_dir_all(&tmp);
+                    let what = labels.get(job).cloned().unwrap_or_else(|| "a page".to_string());
+                    return Err(format!(
+                        "prerender of {what} did not finish in {} s; fix: that view keeps work pending at mount (an unresolved load or an endless timer): open it with `brain run` and check the browser console; a page that is slow but finite can raise BRAIN_PRERENDER_PAGE_TIMEOUT_S (seconds, up to 3600)",
+                        limit.as_secs()
+                    ));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
             }
-            None => std::thread::sleep(std::time::Duration::from_millis(20)),
         }
     };
     let (stdout, stderr) = (out_t.join().unwrap_or_default(), err_t.join().unwrap_or_default());
@@ -324,10 +388,9 @@ pub fn run_probed(files: &BTreeMap<String, String>, shim: &str, aux: &Aux, jobs:
     if jobs.is_empty() {
         return Ok(BTreeMap::new());
     }
-    let input = format!(
-        "[{}]",
-        jobs.iter()
-            .map(|j| format!(
+    let encoded: Vec<String> = jobs
+        .iter()
+        .map(|j| format!(
                 "{{\"route\":{},\"core\":{},\"view\":{},\"layouts\":[{}],\"server\":{},\"params\":{},\"load\":{},\"locale\":{},\"i18n\":{},\"alternates\":{},\"probe\":{},\"hydrate\":{}}}",
                 json_str(&j.route),
                 json_str(&j.core),
@@ -342,12 +405,27 @@ pub fn run_probed(files: &BTreeMap<String, String>, shim: &str, aux: &Aux, jobs:
                 j.probe,
                 j.hydrate
             ))
-            .collect::<Vec<_>>()
-            .join(",")
-    );
-    let out = node_with(files, shim, aux, "render", &input)?;
+        .collect();
+    let labels: Vec<String> = jobs.iter().enumerate().map(|(i, j)| format!("{} (page {} of {})", j.route, i + 1, jobs.len())).collect();
+    // A large site renders in parallel processes, each over a contiguous slice (results merge in job order).
+    let size = jobs.len().div_ceil(workers(jobs.len()));
+    let outs: Vec<Result<String, String>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = encoded
+            .chunks(size)
+            .zip(labels.chunks(size))
+            .map(|(part, names)| {
+                let input = format!("[{}]", part.join(","));
+                scope.spawn(move || node_with(files, shim, aux, "render", &input, names))
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap_or_else(|_| Err("a prerender worker panicked".to_string()))).collect()
+    });
     let mut res = BTreeMap::new();
-    for (route, r) in brain_min_json::parse(&out)? {
+    let mut parsed = Vec::new();
+    for out in outs {
+        parsed.extend(brain_min_json::parse(&out?)?);
+    }
+    for (route, r) in parsed {
         res.insert(
             route,
             r.map(|f| {
@@ -371,7 +449,8 @@ pub fn paths(files: &BTreeMap<String, String>, shim: &str, views: &[(String, Str
         return Ok(BTreeMap::new());
     }
     let input = format!("[{}]", views.iter().map(|(v, s)| format!("{{\"view\":{},\"server\":{}}}", json_str(v), json_str(s))).collect::<Vec<_>>().join(","));
-    let out = node(files, shim, "paths", &input)?;
+    let labels: Vec<String> = views.iter().map(|(v, _)| format!("paths() of {v}")).collect();
+    let out = node(files, shim, "paths", &input, &labels)?;
     let mut res = BTreeMap::new();
     for (view, r) in brain_min_json::parse(&out)? {
         res.insert(

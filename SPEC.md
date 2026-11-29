@@ -194,6 +194,9 @@ Pure static pages need no page JS; browser interactions still work. Dynamic rout
 seo and head run at build time. Request-time load, guards/middleware, server: functions, server forms, live sitemap,
 native backend contracts and gateway policies stop the export instead of being silently omitted. Failed prerenders
 and invalid paths() parameters also fail. Static output always uses .html/.js/.css; --ext brain is incompatible.
+Each prerendered page has 60 s (`BRAIN_PRERENDER_PAGE_TIMEOUT_S`, up to 3600); the error names the page that stopped.
+The whole run has no fixed limit: a site with more than 100 pages renders in parallel Node processes (one per 100
+pages, at most 4 and the machine's cores; `BRAIN_PRERENDER_WORKERS` fixes the count, 1 on a busy server).
 Static-only brain.json `staticOutput` optionally selects `js`, `css`, `images` and `assets` folders (safe relative URL
 paths; `.` means the export root). Defaults preserve the usual output. `inlineCss:false` emits small stylesheets too;
 `compression:'fast'|'small'` chooses encoding effort (small default), with actual-byte budgets. Original public/ URLs

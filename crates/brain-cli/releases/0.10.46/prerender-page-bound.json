@@ -1,0 +1,14 @@
+{
+  "id": "prerender-page-bound",
+  "kind": "fix",
+  "title": "Prerender bounds each page instead of the whole run",
+  "why": "One 120 s limit for the whole serial prerender stopped a 1442-page static site whose views all settled and blamed a pending view; each page now has its own limit and large sites render in parallel.",
+  "changelog": [
+    "no longer has one 120 s limit for the whole run"
+  ],
+  "guide": "SPEC.md",
+  "affects": [
+    "views/**",
+    "brain.json"
+  ]
+}

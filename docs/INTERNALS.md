@@ -853,6 +853,12 @@ An uninitialized cohort fails the release gate until a complete reference is rev
 ## 22. Modern router, loading and services features (fixed 2026-10-13)
 
 RPC authorization boundary (documented 2026-11-04): `rpc()` prepares authoritative identity and calls the function directly; page guards/middleware are not inherited. Each function authorizes ctx.user and native resource policy independently.
+Prerender bounds (2026-11-29): `brain-pack::prerender` bounds each page, not the run. The render script writes
+`\u0001<index>` to stderr before each job; a reader thread restarts the clock and keeps the rest of stderr for the
+failure message, so a stuck view is killed after 60 s and named (route, page k of N) instead of a 120 s bound on the
+whole serial run, which stopped a 1442-page site whose views all settled. Over 100 pages, contiguous slices of jobs run
+in one process per 100 pages, up to 4 (`std::thread::scope`, results merged in job order); module state was never shared on purpose
+between pages (`__brainIds` only marks a new page, so instance ids do not depend on the slice).
 History API writes (2026-11-29): a Navigation API `navigate` event with `destination.sameDocument` that is not a
 traverse or a hash change comes from `history.pushState`/`replaceState` (app code, `urlState`, the redirect bookkeeping
 in `load`); the router lets it commit untouched and runs `__brainURLRestore` in a microtask, so urlState cells follow.

@@ -9,6 +9,13 @@ Every npm package (`@christianirack/brainllm`, its seven native platform package
 
 ## [Unreleased]
 
+### Fixed
+
+- The static prerender no longer has one 120 s limit for the whole run, which stopped large sites whose views all
+  settled (a 1442-page site on a busy server) with a misleading "a view keeps work pending". Each page has 60 s
+  (`BRAIN_PRERENDER_PAGE_TIMEOUT_S`) and the error names that page and its position; sites with more than 100 pages
+  render in parallel, one Node process per 100 pages up to 4 (`BRAIN_PRERENDER_WORKERS` fixes the count).
+
 ## [0.10.45] - 2026-11-29
 
 ### Fixed
