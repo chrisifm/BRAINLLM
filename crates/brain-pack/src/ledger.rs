@@ -257,9 +257,42 @@ pub fn page(
     Ok(result)
 }
 
+/// Re-reads the compressed sizes of a measured page's assets after some `.gz` copies were replaced, without walking
+/// the module graph again: the asset list does not change, only the bytes the server sends for them.
+pub fn refresh(ledger: &mut PageLedger, files: &BTreeMap<String, String>, binary: &BTreeMap<String, Vec<u8>>) {
+    let (mut entry, mut deferred, mut conservative, mut worker) = (Bytes::default(), Bytes::default(), Bytes::default(), Bytes::default());
+    for asset in &mut ledger.assets {
+        if let Some(source) = emitted_text(&asset.path, files, binary) {
+            asset.bytes = sizes(&asset.path, source.as_bytes(), binary);
+        }
+        match asset.kind {
+            "js" => {
+                conservative.add(&asset.bytes);
+                if asset.initial { entry.add(&asset.bytes) } else { deferred.add(&asset.bytes) }
+            }
+            "service-worker" => worker.add(&asset.bytes),
+            _ => {}
+        }
+    }
+    (ledger.entry_js, ledger.deferred_js, ledger.conservative_js, ledger.service_worker) = (entry, deferred, conservative, worker);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn refresh_rereads_replaced_compressed_copies_without_changing_the_graph() {
+        let files = BTreeMap::from([("js/main.js".into(), "export const x = 1; ".repeat(40))]);
+        let html = "<script type='module' src='/js/main.js'></script>";
+        let mut binary = BTreeMap::from([("js/main.js.gz".to_string(), vec![0u8; 300])]);
+        let mut ledger = page("/", "index.html", html, "/", &files, &binary, &HashMap::new()).unwrap();
+        assert_eq!(ledger.conservative_js.gzip, 300);
+        binary.insert("js/main.js.gz".into(), vec![0u8; 120]);
+        refresh(&mut ledger, &files, &binary);
+        assert_eq!((ledger.conservative_js.gzip, ledger.entry_js.gzip), (120, 120));
+        assert_eq!(ledger.assets.len(), 1);
+        assert_eq!(ledger.conservative_js.raw, files["js/main.js"].len());
+    }
     #[test]
     fn service_worker_is_visible_separately_without_becoming_page_javascript() {
         let files = BTreeMap::from([("sw.js".into(), "self.addEventListener('install',()=>self.skipWaiting())".into()), ("js/main.js".into(), "export const x=1".into())]);

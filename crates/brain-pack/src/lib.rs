@@ -2708,12 +2708,29 @@ fn build_inner_with_options(
     // A round after the first measures again only the pages whose page or code was recompressed: measuring every
     // page twice doubled the phase on a 3,900-file site where one page crossed the budget (26 s → 53 s warm).
     let measured: Vec<&Page> = pages.iter().filter(|p| !p.route.starts_with('!')).collect();
-    let mut rows: Vec<Option<_>> = (0..measured.len()).map(|_| None).collect();
+    let mut rows: Vec<Option<(ReportRow, ledger::PageLedger, HashSet<String>)>> = (0..measured.len()).map(|_| None).collect();
     let mut todo: Vec<usize> = (0..measured.len()).collect();
     loop {
         let mut over: Vec<(String, Vec<String>)> = Vec::new();
         for &i in &todo {
             let p = measured[i];
+            // A page that only shares recompressed code keeps its asset graph and its HTML sizes: re-read the sizes of
+            // its code instead of walking the graph again (every page shares the app bundle, so a full walk re-measured
+            // all 3,894 pages of a site: 26 s → 43 s warm). It was under the budget and its code only got smaller.
+            if let Some((row, entry, seen)) = rows[i].as_mut()
+                && !smallest_pages.contains(&p.file)
+                && page_sizes.contains_key(&p.file)
+            {
+                ledger::refresh(entry, &files, &binary);
+                let (mut js_gz, mut css_gz) = (0, 0);
+                for f in seen.iter().filter(|f| f.as_str() != "sw.js") {
+                    let Some(c) = ledger::emitted_text(f, &files, &binary) else { continue };
+                    let z = transfer_size(c.as_bytes(), binary.get(&format!("{f}.gz")).map(Vec::as_slice));
+                    if f.ends_with(".css") || f.ends_with(".cssbrain") { css_gz += z } else if ledger::javascript(f) { js_gz += z }
+                }
+                (row.js_gz, row.css_gz) = (js_gz, css_gz);
+                continue;
+            }
             let (mut js_raw, mut js_min, mut js_gz, mut css, mut css_gz) = (0, 0, 0, 0, 0);
             let mut seen = HashSet::new();
             // Conservative route graph: count each emitted JS/CSS asset once, including lazy chunks.
@@ -2791,7 +2808,7 @@ fn build_inner_with_options(
             smallest_pages.insert(file);
         }
         todo = (0..measured.len())
-            .filter(|&i| changed.contains(&measured[i].file) || rows[i].as_ref().is_some_and(|(_, _, seen): &(ReportRow, _, HashSet<String>)| seen.iter().any(|f| changed.contains(f))))
+            .filter(|&i| changed.contains(&measured[i].file) || rows[i].as_ref().is_some_and(|(_, _, seen)| seen.iter().any(|f| changed.contains(f))))
             .collect();
     }
     let (mut ledger, mut report) = (Vec::new(), Vec::new());

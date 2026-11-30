@@ -9,6 +9,12 @@ Every npm package (`@christianirack/brainllm`, its seven native platform package
 
 ## [Unreleased]
 
+### Fixed
+
+- A `budget.viewKB` recompression with `staticOutput.compression: 'fast'` no longer walks every page's module graph
+  again when the pages share one bundle: those pages re-read the sizes of their recompressed code (a 3,900-file site
+  still spent 43 s compressing in 0.10.51, against 26 s in 0.10.48).
+
 ## [0.10.51] - 2026-11-30
 
 ### Fixed

@@ -1,0 +1,14 @@
+{
+  "id": "budget-round-refresh",
+  "kind": "fix",
+  "title": "A budget recompression re-reads shared code sizes instead of re-measuring every page",
+  "why": "In 0.10.51 every page shared the recompressed bundle, so the second budget round still walked all page graphs and kept compression at 43 s instead of 26 s.",
+  "changelog": [
+    "no longer walks every page's module graph",
+    "re-read the sizes of their recompressed code"
+  ],
+  "guide": "SPEC.md",
+  "affects": [
+    "brain.json"
+  ]
+}
