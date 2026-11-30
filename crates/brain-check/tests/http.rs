@@ -60,6 +60,12 @@ fn fetch_in_app_code() {
     // Server code may call third parties.
     assert!(codes("views/x.brain", "<meta seo title=\"X\" description=\"Y\">\n<script>\n  export async function load() {\n    const r = await fetch('https://api.example.com/x')\n    return { r: await r.json() }\n  }\n</script>\n<p>{props.r}</p>\n", "B1107").is_empty());
     assert!(codes("api/_http.jsbrain", "export default { get: (u) => fetch(u) }\n", "B1107").is_empty());
+    // a static site has no request-time load(): the fix points only at an api() client, which fits another server
+    let src = "<script>\n  const go = async () => { await fetch('/api/v1/search?q=x') }\n</script>\n<button on:click={go}>Go</button>\n";
+    let c = brain_parse::parse(src, Path::new("comp/x.brain")).unwrap();
+    let d: Vec<_> = brain_check::check(&c, &Ctx { static_output: true, ..Ctx::default() }).into_iter().filter(|d| d.code == "B1107").collect();
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert!(d[0].fix.contains("another server") && !d[0].fix.contains("load()"), "{}", d[0].fix);
 }
 
 #[test]

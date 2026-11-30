@@ -118,7 +118,10 @@ COMPILER assigns the next free code there in the same change that emits it, then
   import inside a `*.worker.*` module (§35; replaces B0201 there). · B0136 (warning, 2026-11-29) a top-level `fx`
   that calls `navigate()` or a `server:` function, or reads a browser-only global as it runs (`localStorage`,
   `matchMedia`, `requestAnimationFrame`, `window.matchMedia(…)`; not inside callbacks, `if` branches, after an early
-  `return`, in `try`, with a `typeof` guard or under `<meta client>`): the server render has none of them.
+  `return`, in `try`, with a `typeof` guard or under `<meta client>`): the server render has none of them. A
+  `navigate()` or server call after a top-level `if (typeof location === 'undefined') return` (any global the server
+  lacks, alone or among `||` alternatives) runs only in the browser and is not reported; `typeof window` does not
+  count, because the SSR shim defines `window` (2026-11-29).
 - B02xx markup: B0201 document/window (warning) · B0202 each without key · B0203 component not imported ·
   B0204 bind without sig · B0205 unknown bind:x · B0206 unknown prop · B0207 missing required prop ·
   B0208 on: without handler · B0209 repeated attribute · B0210 raw HTML without `sanitize` · B0211 `unload` listener ·
@@ -2214,7 +2217,8 @@ the request id. Views and the `{:catch}` of every template use it unless they ne
   bodies with secrets).
 
 **5. Checks** (COMPILER): B1107 `fetch()` used directly in app code (warning: use `api()`, which brings all of the
-above; B1103 was already "unknown type in api()") · B1104 an unknown attribute or value in `<meta http>` · B1105 `{#await}` without `{:catch}` (already B1101)
+above; B1103 was already "unknown type in api()"; with `output: "static"` its fix names only the `api()` client, which
+also fits a service another server answers behind the same origin, never `load()`) · B1104 an unknown attribute or value in `<meta http>` · B1105 `{#await}` without `{:catch}` (already B1101)
 when the endpoint can fail with 401/403 and the view has no `<ErrorState>`.
 
 **Owners:** RUNTIME #168 (ApiError, retries, dedupe, offline, cancel on unmount, upload progress,

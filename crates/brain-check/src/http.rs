@@ -189,8 +189,15 @@ impl Checker<'_> {
             crate::security::walk(&c.script, false, &mut f);
             crate::planned::collect_calls(&c.template, &mut f);
             if self.scopes.lookup("fetch").is_none() {
+                // a static site has no request-time load(); an `api()` contract is only a typed client, so it also fits
+                // a live service that another server answers behind the same origin
+                let fix = if self.ctx.static_output {
+                    "declare the endpoint in `api/` (`export default api('/api/search', { get: { out: 'Result' } })`) and call `search.get({ q })`: an `api()` contract is only a typed client, so the service may run on another server behind this origin, and the static build needs no server code"
+                } else {
+                    "declare the endpoint in `api/` (`export default api('/path', { get: { out: 'Type' } })`) and call it, or move the call into `load()`"
+                };
                 for span in hits {
-                    self.push("B1107", span, "`fetch()` in app code skips typed errors, safe retries, dedupe, cancel on unmount and caching", "declare the endpoint in `api/` (`export default api('/path', { get: { out: 'Type' } })`) and call it, or move the call into `load()`");
+                    self.push("B1107", span, "`fetch()` in app code skips typed errors, safe retries, dedupe, cancel on unmount and caching", fix);
                 }
             }
         }

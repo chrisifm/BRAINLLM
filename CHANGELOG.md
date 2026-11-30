@@ -17,6 +17,11 @@ Every npm package (`@christianirack/brainllm`, its seven native platform package
 - `brain doctor` (and `brain upgrade --apply`, which runs it) no longer fails a large static site with "static artifact
   exceeds the declared-reference analysis limit": references are checked file by file instead of kept in a fixed
   200,000-entry inventory, and the scanned-text bound is 1 GiB.
+- B0136 no longer reports `navigate()` or a server call that follows a leading
+  `if (typeof location === 'undefined') return` in a top-level `fx` (the guard its own fix recommends); `typeof window`
+  still does not count, because the server render defines `window`.
+- B1107 in a site with `output: "static"` no longer suggests `load()`: its fix points at an `api()` client, which also
+  fits a live service another server answers behind the same origin.
 
 ## [0.10.47] - 2026-11-29
 

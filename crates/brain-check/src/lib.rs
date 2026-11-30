@@ -89,6 +89,8 @@ pub struct Ctx {
     pub redirect_helpers: HashSet<String>,
     /// brain.json `"cache": { "data": false }`: `cache:` in `api()` is ignored (B1102 warning, §35).
     pub cache_data_off: bool,
+    /// brain.json `"output": "static"`: no request-time `load()` or server code, so B1107 points only at `api()`.
+    pub static_output: bool,
     /// Languages of the app (`None` = no i18n setup): B1401, B1403, B1404, B0306 (§37).
     pub i18n: Option<i18n::I18n>,
     /// The app's `.brain_env` keys (`None` = no such file): B0721 (§36). Never values.
@@ -327,6 +329,7 @@ pub fn load_ctx(disk_path: &Path, c: &Component) -> (Ctx, Vec<PathBuf>) {
             for locale in &i18n.locales { deps.push(root.join("i18n").join(format!("{locale}.json"))); }
         }
         ctx.cache_data_off = std::fs::read_to_string(root.join("brain.json")).ok().is_some_and(|j| cache_data_off(&j));
+        ctx.static_output = std::fs::read_to_string(root.join("brain.json")).ok().is_some_and(|j| static_output(&j));
     }
     if c.level == Level::View && c.kind == FileKind::Component {
         // without a project or app root, only the view's own folder can hold its guard (never walk up to `/`)
@@ -680,6 +683,42 @@ fn is_browser_guard(e: &Expr) -> bool {
         }
         _ => false,
     }
+}
+
+/// `typeof location === 'undefined'`, alone or as one of `||` alternatives: true while the page renders on the server.
+/// Only globals the server lacks count: the SSR shim defines `window` and `document`, and Node has `navigator`, so
+/// `typeof window === 'undefined'` is false there and does not stop the `fx`.
+fn server_true_guard(e: &Expr) -> bool {
+    fn server_lacks(x: &Expr) -> bool {
+        let Expr::Unary { op: "typeof", arg, .. } = x.unparen() else { return false };
+        match arg.unparen() {
+            Expr::Ident(i) => browser_only_global(&i.name) && i.name != "navigator",
+            Expr::Member { obj, prop: MemberProp::Name(p), .. } => {
+                matches!(obj.unparen(), Expr::Ident(r) if BROWSER_RECEIVERS.contains(&r.name.as_str()))
+                    && browser_only_global(&p.name)
+                    && p.name != "navigator"
+            }
+            _ => false,
+        }
+    }
+    let undefined = |x: &Expr| matches!(x.unparen(), Expr::Str { value, .. } if value == "undefined");
+    match e.unparen() {
+        Expr::Binary { op: "||", left, right, .. } => server_true_guard(left) || server_true_guard(right),
+        Expr::Binary { op: "===" | "==", left, right, .. } => (server_lacks(left) && undefined(right)) || (server_lacks(right) && undefined(left)),
+        _ => false,
+    }
+}
+
+/// Where a top-level `fx` body stops running on the server (B0136): the end of a leading
+/// `if (typeof location === 'undefined') return`, the guard this rule itself recommends. What follows runs only in the
+/// browser; the statements before it, the test and the branch still run on the server.
+fn browser_only_from(body: &Expr) -> Option<Span> {
+    let Expr::Func(f) = body.unparen() else { return None };
+    let FnBody::Block(stmts) = &f.body else { return None };
+    stmts.iter().find_map(|s| match s {
+        Stmt::If { test, cons, alt: None, span } if server_true_guard(test) && leaves(cons) => Some(*span),
+        _ => None,
+    })
 }
 
 /// `window.localStorage` (B0136): a browser-only global read through a receiver, which the server's `window` lacks.
@@ -1628,11 +1667,13 @@ impl<'a> Checker<'a> {
             let mut nested: Vec<Span> = Vec::new();
             each_expr(body, &mut |x| if let Expr::Func(f) = x && Some(f.span) != own { nested.push(f.span) });
             let mut hit: Option<(Span, String, Option<String>)> = None;
+            let guard = browser_only_from(body);
             each_expr(body, &mut |x| {
                 if hit.is_some() { return }
                 let Expr::Call { callee, span, .. } = x else { return };
                 let Expr::Ident(k) = callee.unparen() else { return };
                 if nested.iter().any(|f| f.start <= span.start && span.end <= f.end) { return }
+                if guard.is_some_and(|g| span.start >= g.end) { return }
                 if browser_only(k.name.as_str()) {
                     hit = Some((*span, k.name.clone(), None));
                 } else if let Some((_, inner)) = helpers.iter().find(|(n, _)| *n == k.name) {
@@ -3470,6 +3511,10 @@ fn json_string_list(json: &str, key: &str) -> Vec<String> {
 }
 
 /// `"cache": { … "data": false … }` in brain.json text.
+fn static_output(json: &str) -> bool {
+    brain_parse::Json::parse(json).ok().is_some_and(|j| j.get("output").and_then(|o| o.as_str()) == Some("static"))
+}
+
 fn cache_data_off(json: &str) -> bool {
     let Some(i) = json.find("\"cache\"") else { return false };
     let rest = &json[i..];

@@ -1,0 +1,14 @@
+{
+  "id": "fx-server-guard",
+  "kind": "fix",
+  "title": "B0136 accepts the typeof guard it recommends before navigate() in an fx",
+  "why": "An fx that starts with if (typeof location === 'undefined') return never reaches navigate() on the server, yet B0136 still reported it.",
+  "changelog": [
+    "no longer reports `navigate()` or a server call",
+    "the guard its own fix recommends"
+  ],
+  "guide": "SPEC.md",
+  "affects": [
+    "**/*.brain"
+  ]
+}

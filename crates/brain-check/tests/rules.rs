@@ -391,8 +391,21 @@ fn fx_starting_browser_only_work_during_ssr() {
         "<script>\n  mounted(() => { navigate('/next') })\n</script>\n<p>hi</p>\n",
         "<script>\n  server: async function save(ctx) { return 1 }\n</script>\n<button on:click={() => save()}>Save</button>\n",
         "<script>\n  fx(() => { const go = () => navigate('/next'); addEventListener('popstate', go); return () => removeEventListener('popstate', go) })\n</script>\n<p>hi</p>\n",
+        // the guard B0136 recommends: the rest of the fx runs only in the browser
+        "<script>\n  fx(() => {\n    if (typeof location === 'undefined') return\n    if (location.pathname === '/') navigate('/start')\n  })\n</script>\n<p>hi</p>\n",
+        "<script>\n  let path = sig('')\n  fx(() => {\n    if (typeof location === 'undefined' || !path) return\n    navigate(path)\n  })\n</script>\n<p>hi</p>\n",
     ] {
         assert!(b0136(ok).is_empty(), "{ok}: {:?}", b0136(ok));
+    }
+    // a guard that is not the server's, or navigate() before the guard, still runs during SSR
+    for bad in [
+        "<script>\n  let ready = sig(false)\n  fx(() => {\n    if (!ready) return\n    navigate('/next')\n  })\n</script>\n<p>hi</p>\n",
+        "<script>\n  fx(() => {\n    navigate('/next')\n    if (typeof location === 'undefined') return\n  })\n</script>\n<p>hi</p>\n",
+        "<script>\n  fx(() => {\n    if (typeof location !== 'undefined') return\n    navigate('/next')\n  })\n</script>\n<p>hi</p>\n",
+        // the SSR shim defines window, so this guard does not stop the fx on the server
+        "<script>\n  fx(() => {\n    if (typeof window === 'undefined') return\n    navigate('/next')\n  })\n</script>\n<p>hi</p>\n",
+    ] {
+        assert_eq!(b0136(bad).len(), 1, "{bad}: {:?}", b0136(bad));
     }
 }
 

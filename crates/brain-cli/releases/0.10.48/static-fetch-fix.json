@@ -1,0 +1,14 @@
+{
+  "id": "static-fetch-fix",
+  "kind": "fix",
+  "title": "B1107 in a static site points at an api() client instead of load()",
+  "why": "A static site has no request-time load() or server code, so B1107's fix could not be applied to a live search service behind the same origin.",
+  "changelog": [
+    "no longer suggests `load()`",
+    "fits a live service another server answers"
+  ],
+  "guide": "SPEC.md",
+  "affects": [
+    "**/*.brain"
+  ]
+}
