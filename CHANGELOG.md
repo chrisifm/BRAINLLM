@@ -9,16 +9,13 @@ Every npm package (`@christianirack/brainllm`, its seven native platform package
 
 ## [Unreleased]
 
+## [0.10.51] - 2026-11-30
+
 ### Fixed
 
 - With `staticOutput.compression: 'fast'`, a page recompressed for `budget.viewKB` no longer makes the build measure
   every page twice: only the pages that share its recompressed page or code are measured again (a 3,900-file site
   went from 26 s to 53 s of compression in 0.10.49).
-
-## [0.10.50] - 2026-11-30
-
-### Fixed
-
 - Backend migrations no longer need CREATE on the `public` schema once their tables exist: `_brain_migrations` and
   resource tables are created only when missing, because Postgres checks that privilege before `IF NOT EXISTS`.
 - B0139 reports a parameter that hides the `text` helper: `(text) => text.fold(text)` compiled cleanly and threw
