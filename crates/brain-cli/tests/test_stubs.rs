@@ -78,7 +78,8 @@ const TESTS: &str = r#"<script>
     await mount(Editor)
     await fill()
     await click('#go')
-    expect(text('#done')).toBe('saved')
+    // the submit handler awaits the stub, then sets `done`: on a loaded runner that lands after the click settles
+    await waitFor(() => expect(text('#done')).toBe('saved'))
     expect(save.calls[0][0].email).toBe('a@b.co')
   })
 
