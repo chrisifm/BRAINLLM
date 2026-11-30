@@ -1,0 +1,14 @@
+{
+  "id": "budget-round-incremental",
+  "kind": "fix",
+  "title": "Fast compression measures again only the pages a budget recompression touched",
+  "why": "In 0.10.49 one page over budget made the report measure all pages twice, doubling the compression phase on a large static site.",
+  "changelog": [
+    "no longer makes the build measure every page twice",
+    "share its recompressed page or code are measured again"
+  ],
+  "guide": "SPEC.md",
+  "affects": [
+    "brain.json"
+  ]
+}

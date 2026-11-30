@@ -2705,13 +2705,15 @@ fn build_inner_with_options(
     let view_budget = if asset_layout.fast_compression { view_budget_bytes(&root) } else { None };
     let mut smallest_pages: HashSet<String> = HashSet::new();
     let mut page_sizes: HashMap<String, (usize, usize)> = HashMap::new();
-    let mut ledger = Vec::new();
-    let mut report = Vec::new();
+    // A round after the first measures again only the pages whose page or code was recompressed: measuring every
+    // page twice doubled the phase on a 3,900-file site where one page crossed the budget (26 s → 53 s warm).
+    let measured: Vec<&Page> = pages.iter().filter(|p| !p.route.starts_with('!')).collect();
+    let mut rows: Vec<Option<_>> = (0..measured.len()).map(|_| None).collect();
+    let mut todo: Vec<usize> = (0..measured.len()).collect();
     loop {
-        ledger.clear();
-        report.clear();
         let mut over: Vec<(String, Vec<String>)> = Vec::new();
-        for p in pages.iter().filter(|p| !p.route.starts_with('!')) {
+        for &i in &todo {
+            let p = measured[i];
             let (mut js_raw, mut js_min, mut js_gz, mut css, mut css_gz) = (0, 0, 0, 0, 0);
             let mut seen = HashSet::new();
             // Conservative route graph: count each emitted JS/CSS asset once, including lazy chunks.
@@ -2736,7 +2738,7 @@ fn build_inner_with_options(
                     }
                 }
             }
-            ledger.push(ledger::page(&p.route,&p.file,&p.html,&base,&files,&binary,&sources)?);
+            let entry = ledger::page(&p.route,&p.file,&p.html,&base,&files,&binary,&sources)?;
             let smallest = smallest_pages.contains(&p.file);
             let (page_key, page_codec): (&str, fn(&[u8]) -> Vec<u8>) = if smallest { ("gz", gzip_smallest) } else { (gzip_key, gzip_of) };
             let known = page_sizes.get(&p.file).copied();
@@ -2762,12 +2764,15 @@ fn build_inner_with_options(
                 let code: Vec<String> = seen.iter().filter(|f| f.as_str() != "sw.js" && (f.ends_with(".css") || f.ends_with(".cssbrain") || ledger::javascript(f.as_str()))).cloned().collect();
                 over.push((p.file.clone(), code));
             }
-            report.push(ReportRow { route: p.route.clone(), js_raw, js_min, js_gz, css, css_gz, html: p.html.len(), html_gz, html_shared });
+            rows[i] = Some((ReportRow { route: p.route.clone(), js_raw, js_min, js_gz, css, css_gz, html: p.html.len(), html_gz, html_shared }, entry, seen));
         }
         if over.is_empty() {
             break;
         }
+        let mut changed: HashSet<String> = HashSet::new();
         for (file, code) in over {
+            changed.insert(file.clone());
+            changed.extend(code.iter().cloned());
             let mut smaller: Vec<(String, Vec<u8>)> = Vec::new();
             for path in std::iter::once(&file).chain(code.iter()) {
                 let key = format!("{path}.gz");
@@ -2785,6 +2790,14 @@ fn build_inner_with_options(
             page_sizes.remove(&file);
             smallest_pages.insert(file);
         }
+        todo = (0..measured.len())
+            .filter(|&i| changed.contains(&measured[i].file) || rows[i].as_ref().is_some_and(|(_, _, seen): &(ReportRow, _, HashSet<String>)| seen.iter().any(|f| changed.contains(f))))
+            .collect();
+    }
+    let (mut ledger, mut report) = (Vec::new(), Vec::new());
+    for (row, entry, _) in rows.into_iter().flatten() {
+        report.push(row);
+        ledger.push(entry);
     }
     let mut portable_names = HashSet::new();
     for path in files.keys().chain(binary.keys()) {

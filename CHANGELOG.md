@@ -9,6 +9,12 @@ Every npm package (`@christianirack/brainllm`, its seven native platform package
 
 ## [Unreleased]
 
+### Fixed
+
+- With `staticOutput.compression: 'fast'`, a page recompressed for `budget.viewKB` no longer makes the build measure
+  every page twice: only the pages that share its recompressed page or code are measured again (a 3,900-file site
+  went from 26 s to 53 s of compression in 0.10.49).
+
 ## [0.10.50] - 2026-11-30
 
 ### Fixed
