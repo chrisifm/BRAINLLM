@@ -1458,7 +1458,10 @@ scan skips comments and strings, handles compact/comment-separated imports, and 
 Resolution uses ordinary directory indexes, the hosting base and strict percent-decoded confinement, with no app
 server extensionless fallback. Local targets, anchors/sprite IDs, duplicate document IDs, ARIA/HTML ID associations
 and final SHA-384 SRI are checked. ID associations resolve in the same document, only against real IDs (not named
-anchors), and share the bounded reference inventory. The scanner marks nested template contents as outside the
+anchors). References are checked as each file is read (2026-11-29): only anchors into another file wait for every
+file's IDs (at most 2,000,000), and issues keep declaration order. The old fixed inventory of 200,000 references and
+256 MB of text stopped doctor on a 1442-page site (≈300 MB of HTML) whose build passed; scanned text is now bounded
+at 1 GiB (time only) and integrity rereads at 256 MB. The scanner marks nested template contents as outside the
 document ID scope: inert/declarative-shadow fragment IDs cannot satisfy outer references or create false document
 duplicates. Resource declarations inside templates are still inventoried; instantiated fragments/shadow roots need
 browser tests. Stronger unknown

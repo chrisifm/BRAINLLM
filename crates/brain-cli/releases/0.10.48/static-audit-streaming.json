@@ -1,0 +1,14 @@
+{
+  "id": "static-audit-streaming",
+  "kind": "fix",
+  "title": "Static artifact doctor checks references file by file, so large static sites pass",
+  "why": "A 1442-page static site built fine but brain doctor and brain upgrade --apply failed: the static artifact audit kept a fixed inventory of 200,000 references and 256 MB of text.",
+  "changelog": [
+    "no longer fails a large static site",
+    "references are checked file by file"
+  ],
+  "guide": "SPEC.md",
+  "affects": [
+    "brain.json"
+  ]
+}

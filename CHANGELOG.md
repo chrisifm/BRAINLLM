@@ -14,6 +14,9 @@ Every npm package (`@christianirack/brainllm`, its seven native platform package
 - `staticOutput.compression: 'fast'` is fast for large sites: its gzip is a bounded lazy parse (zlib level 6 style)
   instead of an optimal pass that took seconds per large page, and the per-page report no longer recompresses every
   page with the 15-pass gzip, serially and uncached, to measure the shared tokens sheet and credit.
+- `brain doctor` (and `brain upgrade --apply`, which runs it) no longer fails a large static site with "static artifact
+  exceeds the declared-reference analysis limit": references are checked file by file instead of kept in a fixed
+  200,000-entry inventory, and the scanned-text bound is 1 GiB.
 
 ## [0.10.47] - 2026-11-29
 

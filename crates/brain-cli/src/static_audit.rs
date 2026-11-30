@@ -6,7 +6,13 @@ use std::{collections::{BTreeMap, BTreeSet}, fs, path::Path};
 
 const MAX_FILES: usize = 20_000;
 const MAX_TEXT: u64 = 16 * 1024 * 1024;
-const MAX_TOTAL: u64 = 256 * 1024 * 1024;
+/// Text the declaration scan reads. References are checked as each file is read, so memory does not grow with them and
+/// this only bounds time (a 1442-page site holds ~300 MB of HTML and over 200,000 references).
+const MAX_SCANNED: u64 = 1024 * 1024 * 1024;
+/// Bytes read again to verify integrity attributes.
+const MAX_HASHED: u64 = 256 * 1024 * 1024;
+/// Fragment references to another file wait until every file's IDs are known; nothing else is kept between files.
+const MAX_PENDING_FRAGMENTS: usize = 2_000_000;
 // WAI-ARIA IDREF/IDREFS and HTML document-ID associations (never navigation URLs).
 const ID_REFS: &[&str] = &["aria-activedescendant", "aria-controls", "aria-describedby", "aria-details", "aria-errormessage", "aria-flowto", "aria-labelledby", "aria-owns", "for", "list", "form", "headers", "itemref", "popovertarget", "commandfor"];
 
@@ -30,6 +36,16 @@ pub(crate) fn audit_output(root: &Path, dist: &Path) -> Result<Json, String> {
     let mut id_targets = BTreeMap::new();
     let mut id_references = Vec::new();
     let mut issues = Vec::new();
+    let mut id_issues = Vec::new();
+    // ((reference order, 0 = target/fragment, 1 = integrity), issue): reported in the order the references were declared
+    let mut ref_issues: Vec<((usize, u8), Json)> = Vec::new();
+    let mut pending: Vec<(usize, String, String, String, String)> = Vec::new();
+    let mut id_reference_count = 0;
+    let mut seq = 0;
+    let mut external = BTreeSet::new();
+    let mut checked = 0;
+    let mut digests = BTreeMap::new();
+    let mut hashed_bytes = 0;
     let mut total = 0;
     let mut pages = 0;
     for (file, size) in &files {
@@ -38,7 +54,7 @@ pub(crate) fn audit_output(root: &Path, dist: &Path) -> Result<Json, String> {
         }
         if !matches!(file.rsplit('.').next(), Some("html" | "svg" | "css" | "js" | "mjs")) { continue; }
         total += size;
-        if *size > MAX_TEXT || total > MAX_TOTAL { return Err("static artifact analysis exceeds its text-size limit; simplify the output before retrying".into()); }
+        if *size > MAX_TEXT || total > MAX_SCANNED { return Err("static artifact analysis exceeds its text-size limit; simplify the output before retrying".into()); }
         let text = fs::read_to_string(dist.join(file)).map_err(|_| format!("cannot read static text file {file}"))?;
         let base = file_url(&site, &prefix, file)?;
         match file.rsplit('.').next().unwrap_or("") {
@@ -76,7 +92,6 @@ pub(crate) fn audit_output(root: &Path, dist: &Path) -> Result<Json, String> {
                         };
                         if applies && let Some(value) = attr(&attrs, key) {
                             for target in value.split_ascii_whitespace() {
-                                if id_references.len() + references.len() >= 200_000 { return Err("static artifact exceeds the declared-reference analysis limit".into()); }
                                 id_references.push((file.clone(), *key, target.to_string()));
                             }
                         }
@@ -109,56 +124,60 @@ pub(crate) fn audit_output(root: &Path, dist: &Path) -> Result<Json, String> {
             "css" => add_css(file, &base, &text, &mut references)?,
             _ => add_js(file, &base, &text, &mut references)?,
         }
-        if references.len() + id_references.len() > 200_000 { return Err("static artifact exceeds the declared-reference analysis limit".into()); }
-    }
-    if pages == 0 { issues.push(issue("dist/", "", "static output contains no HTML pages")); }
-    let id_reference_count = id_references.len();
-    for (file, key, target) in id_references {
-        if !id_targets.get(&file).is_some_and(|ids| ids.contains(&target)) {
-            issues.push(issue(&file, &target, &format!("missing document ID reference from {key}")));
+        // this file's ARIA/HTML ID references point into the file itself
+        for (file, key, target) in id_references.drain(..) {
+            id_reference_count += 1;
+            if !id_targets.get(&file).is_some_and(|ids| ids.contains(&target)) {
+                id_issues.push(issue(&file, &target, &format!("missing document ID reference from {key}")));
+            }
         }
-    }
-    let mut external = BTreeSet::new();
-    let mut checked = 0;
-    let mut digests = BTreeMap::new();
-    let mut hashed_bytes = 0;
-    for r in references {
-        let url = match r.base.join(r.url.trim()) { Ok(url) => url, Err(_) => { issues.push(issue(&r.file, &r.url, "invalid resource URL")); continue; } };
-        if !matches!(url.scheme(), "http" | "https") { continue; }
-        if r.external || url.origin() != site.origin() { external.insert(url.origin().ascii_serialization()); continue; }
-        // `seo.external`: a path another server answers on this origin (the API behind nginx) is not in the artifact
-        if config.external.iter().any(|p| url.path().starts_with(p.as_str()) || format!("{}/", url.path()) == *p) { continue; }
-        checked += 1;
-        // A plain directory host redirects its unslashed mount root to the directory index.
-        let path = if url.path() == prefix.trim_end_matches('/') { Some("") } else { url.path().strip_prefix(&prefix) };
-        let Some(path) = path else { issues.push(issue(&r.file, &r.url, "local URL escapes the configured hosting base")); continue; };
-        let decoded = if path.is_empty() { String::new() } else {
-            match brain_lex::url_path::decode_relative(path.trim_end_matches('/')) { Ok(path) => path, Err(_) => { issues.push(issue(&r.file, &r.url, "unsafe or invalid encoded resource path")); continue; } }
-        };
-        let target = if files.contains_key(&decoded) && !url.path().ends_with('/') { Some(decoded.clone()) }
-            else { let index = if decoded.is_empty() { "index.html".into() } else { format!("{decoded}/index.html") }; files.contains_key(&index).then_some(index) };
-        let Some(target) = target.filter(|p| !brain_pack::private::is_private(p)) else { issues.push(issue(&r.file, &r.url, "missing resource or page on ordinary static hosting")); continue; };
-        if let Some(fragment) = url.fragment().filter(|f| !f.is_empty() && !f.starts_with(":~:text=")) && r.fragment {
-            let fragment = percent_text(fragment)?;
-            if ids.get(&target).is_some_and(|ids| !ids.contains(&fragment)) { issues.push(issue(&r.file, &r.url, "missing anchor or SVG symbol")); }
-        }
-        if let Some(integrity) = r.integrity {
-            let expected = match digests.get(&target) {
-                Some(digest) => digest,
-                None => {
-                    let size = files[&target]; hashed_bytes += size;
-                    if size > MAX_TEXT || hashed_bytes > MAX_TOTAL { return Err(format!("static integrity check exceeds its byte limit: {target}")); }
-                    let bytes = fs::read(dist.join(&target)).map_err(|_| format!("cannot read integrity target {target}"))?;
-                    digests.entry(target.clone()).or_insert_with(|| brain_pack::sha::integrity(&bytes))
-                }
+        for r in references.drain(..) {
+            seq += 1;
+            let url = match r.base.join(r.url.trim()) { Ok(url) => url, Err(_) => { ref_issues.push(((seq, 0), issue(&r.file, &r.url, "invalid resource URL"))); continue; } };
+            if !matches!(url.scheme(), "http" | "https") { continue; }
+            if r.external || url.origin() != site.origin() { external.insert(url.origin().ascii_serialization()); continue; }
+            // `seo.external`: a path another server answers on this origin (the API behind nginx) is not in the artifact
+            if config.external.iter().any(|p| url.path().starts_with(p.as_str()) || format!("{}/", url.path()) == *p) { continue; }
+            checked += 1;
+            // A plain directory host redirects its unslashed mount root to the directory index.
+            let path = if url.path() == prefix.trim_end_matches('/') { Some("") } else { url.path().strip_prefix(&prefix) };
+            let Some(path) = path else { ref_issues.push(((seq, 0), issue(&r.file, &r.url, "local URL escapes the configured hosting base"))); continue; };
+            let decoded = if path.is_empty() { String::new() } else {
+                match brain_lex::url_path::decode_relative(path.trim_end_matches('/')) { Ok(path) => path, Err(_) => { ref_issues.push(((seq, 0), issue(&r.file, &r.url, "unsafe or invalid encoded resource path"))); continue; } }
             };
-            if integrity.split_ascii_whitespace().any(|token| token.starts_with("sha512-")) {
-                issues.push(issue(&r.file, &r.url, "SHA-512 integrity requires browser verification; the generated SHA-384 artifact audit is incomplete"));
-            } else if !integrity.split_ascii_whitespace().any(|token| token == expected) {
-                issues.push(issue(&r.file, &r.url, "integrity does not match the final emitted bytes (audit supports generated SHA-384 integrity)"));
+            let target = if files.contains_key(&decoded) && !url.path().ends_with('/') { Some(decoded.clone()) }
+                else { let index = if decoded.is_empty() { "index.html".into() } else { format!("{decoded}/index.html") }; files.contains_key(&index).then_some(index) };
+            let Some(target) = target.filter(|p| !brain_pack::private::is_private(p)) else { ref_issues.push(((seq, 0), issue(&r.file, &r.url, "missing resource or page on ordinary static hosting"))); continue; };
+            if let Some(fragment) = url.fragment().filter(|f| !f.is_empty() && !f.starts_with(":~:text=")) && r.fragment {
+                if pending.len() >= MAX_PENDING_FRAGMENTS { return Err("static artifact exceeds the declared-reference analysis limit".into()); }
+                pending.push((seq, r.file.clone(), r.url.clone(), target.clone(), percent_text(fragment)?));
+            }
+            if let Some(integrity) = r.integrity {
+                let expected = match digests.get(&target) {
+                    Some(digest) => digest,
+                    None => {
+                        let size = files[&target]; hashed_bytes += size;
+                        if size > MAX_TEXT || hashed_bytes > MAX_HASHED { return Err(format!("static integrity check exceeds its byte limit: {target}")); }
+                        let bytes = fs::read(dist.join(&target)).map_err(|_| format!("cannot read integrity target {target}"))?;
+                        digests.entry(target.clone()).or_insert_with(|| brain_pack::sha::integrity(&bytes))
+                    }
+                };
+                if integrity.split_ascii_whitespace().any(|token| token.starts_with("sha512-")) {
+                    ref_issues.push(((seq, 1), issue(&r.file, &r.url, "SHA-512 integrity requires browser verification; the generated SHA-384 artifact audit is incomplete")));
+                } else if !integrity.split_ascii_whitespace().any(|token| token == expected) {
+                    ref_issues.push(((seq, 1), issue(&r.file, &r.url, "integrity does not match the final emitted bytes (audit supports generated SHA-384 integrity)")));
+                }
             }
         }
     }
+    if pages == 0 { issues.push(issue("dist/", "", "static output contains no HTML pages")); }
+    // a fragment can name any file; every file's IDs are known now
+    for (at, file, url, target, fragment) in pending {
+        if ids.get(&target).is_some_and(|ids| !ids.contains(&fragment)) { ref_issues.push(((at, 0), issue(&file, &url, "missing anchor or SVG symbol"))); }
+    }
+    ref_issues.sort_by_key(|(at, _)| *at);
+    issues.extend(id_issues);
+    issues.extend(ref_issues.into_iter().map(|(_, issue)| issue));
     Ok(Json::obj([
         ("ok", Json::Bool(issues.is_empty())), ("mode", Json::str("static-artifact")),
         ("pages", Json::Num(pages as f64)), ("files", Json::Num(files.len() as f64)),
@@ -302,6 +321,23 @@ mod tests {
         assert_eq!(report.get("pages"), Some(&Json::Num(2.0)));
         assert_eq!(report.get("externalOriginsUnchecked"), Some(&Json::Arr(vec![Json::str("https://other.example.com")])));
         assert!(!report.stringify().contains("missing-comment") && !report.stringify().contains("missing-string"));
+    }
+    #[test]
+    fn a_large_site_is_checked_file_by_file_and_anchors_wait_for_every_file() {
+        let app = app();
+        // more references than the old fixed 200,000 limit, all anchoring into a file that is read last
+        let links: String = (0..1000).map(|i| format!("<a href='/site/zz/#p{}'>{i}</a>", i % 2)).collect::<String>() + "<a href='/site/zz/#nope'>x</a>";
+        for n in 0..210 { fs::write(app.0.join(format!("dist/docs/p{n}.html")), &links).unwrap(); }
+        fs::create_dir_all(app.0.join("dist/zz")).unwrap();
+        fs::write(app.0.join("dist/zz/index.html"), "<h2 id='p0'>0</h2><h2 id='p1'>1</h2>").unwrap();
+        let report = audit(&app.0).unwrap();
+        assert!(matches!(report.get("references"), Some(Json::Num(n)) if *n > 200_000.0), "{:?}", report.get("references"));
+        let Some(Json::Arr(issues)) = report.get("issues") else { panic!("no issues array") };
+        let files: Vec<&str> = issues.iter().map(|i| i.get("file").and_then(Json::as_str).unwrap()).collect();
+        let mut expected: Vec<String> = (0..210).map(|n| format!("docs/p{n}.html")).collect();
+        expected.sort();
+        assert_eq!(files, expected, "one missing anchor per page, in declaration order");
+        assert!(issues.iter().all(|i| i.get("message").and_then(Json::as_str) == Some("missing anchor or SVG symbol")));
     }
     #[test]
     fn template_names_in_svg_stay_document_elements_and_html_integration_contents_stay_inert() {
