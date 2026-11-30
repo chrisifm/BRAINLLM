@@ -9,6 +9,8 @@ Every npm package (`@christianirack/brainllm`, its seven native platform package
 
 ## [Unreleased]
 
+## [0.10.49] - 2026-11-30
+
 ### Fixed
 
 - `staticOutput.compression: 'fast'` no longer fails `budget.viewKB` on a route the `small` build keeps under it: its
