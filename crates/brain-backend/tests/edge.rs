@@ -96,8 +96,22 @@ async fn edge_resolves_clients_reports_readiness_drains_and_sheds_load() {
     assert!(limited, "one forwarded client exhausts its own bucket");
     let other = send(&http, "GET", "/health/live", &[("x-forwarded-for", "1.1.1.1, 203.0.113.10")]).await;
     assert_eq!(other.status(), 200, "another client behind the same proxy keeps its own bucket");
-    let spoof = send(&http, "GET", "/health/live", &[("x-forwarded-for", "198.51.100.1, 203.0.113.9")]).await;
-    assert_eq!(spoof.status(), 429, "a spoofed left-most hop does not mint a new bucket");
+    // A bucket refills over time, so a slow runner can earn a token between requests: empty it again right before each
+    // spoofed request. A spoofed hop that minted its own bucket would get 200 every time (a fresh bucket is full).
+    let mut spoof_limited = false;
+    for _ in 0..3 {
+        for _ in 0..400 {
+            if send(&http, "GET", "/health/live", &[("x-forwarded-for", "203.0.113.9")]).await.status() == 429 {
+                break;
+            }
+        }
+        let spoof = send(&http, "GET", "/health/live", &[("x-forwarded-for", "198.51.100.1, 203.0.113.9")]).await;
+        if spoof.status() == 429 {
+            spoof_limited = true;
+            break;
+        }
+    }
+    assert!(spoof_limited, "a spoofed left-most hop does not mint a new bucket");
 
     // CORS: the extra origin is allowed and preflights are cacheable.
     let preflight = send(&http, "OPTIONS", "/api/anything", &[
