@@ -883,8 +883,10 @@ Fast compression and budgets (2026-11-30): `fast` changes build time, never whet
 lazy gzip compressed a 2.0 MB page of repetitive markup about 7% worse than the smallest gzip (328,206 against
 307,442 bytes), so a route the `small` build kept under budget failed `brain build` and doctor's build gate. The report
 loop now measures every page with the `fast` codec; a page over the budget has its HTML and its JS/CSS gzip recompressed
-with `gzip_smallest` (the key and cache of a `small` build), replaces the served `.gz` files, and the report is measured
-again, reusing the sizes of the other pages. Only pages over the budget pay for the slow codec, the reported bytes are
+with `gzip_smallest` (the key and cache of a `small` build), replaces the served `.gz` files, and the report is updated:
+the recompressed page is measured again, and the pages that share its code re-read their asset sizes from the replaced
+`.gz` copies (`ledger::refresh`) without walking their module graph again; every page shares the app bundle, and a
+full re-measure doubled the phase on a 3,900-file site. Only pages over the budget pay for the slow codec, the reported bytes are
 the served bytes, and a route measures exactly what a `small` build measures once it is over.
 Large-site build phases (2026-11-29): `cache::rewrite` (public asset URLs, and every output file under `staticOutput`
 relocation) is one pass: an opening byte starts a token that ends at the first closing byte and is looked up whole,
