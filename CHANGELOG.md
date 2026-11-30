@@ -9,6 +9,8 @@ Every npm package (`@christianirack/brainllm`, its seven native platform package
 
 ## [Unreleased]
 
+## [0.10.50] - 2026-11-30
+
 ### Fixed
 
 - Backend migrations no longer need CREATE on the `public` schema once their tables exist: `_brain_migrations` and
