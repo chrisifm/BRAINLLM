@@ -9,6 +9,8 @@ Every npm package (`@christianirack/brainllm`, its seven native platform package
 
 ## [Unreleased]
 
+## [0.10.52] - 2026-11-30
+
 ### Fixed
 
 - A `budget.viewKB` recompression with `staticOutput.compression: 'fast'` no longer walks every page's module graph
