@@ -9,6 +9,8 @@ Every npm package (`@christianirack/brainllm`, its seven native platform package
 
 ## [Unreleased]
 
+## [0.10.48] - 2026-11-29
+
 ### Fixed
 
 - `staticOutput.compression: 'fast'` is fast for large sites: its gzip is a bounded lazy parse (zlib level 6 style)
