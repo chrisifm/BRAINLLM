@@ -198,7 +198,8 @@ Each prerendered page has 60 s (`BRAIN_PRERENDER_PAGE_TIMEOUT_S`, up to 3600); t
 The whole run has no fixed limit: a site with more than 100 pages renders in parallel Node processes (one per 100
 pages, at most 4 and the machine's cores; `BRAIN_PRERENDER_WORKERS` fixes the count, 1 on a busy server).
 Precompression uses one thread per core up to 8 (`BRAIN_COMPRESS_WORKERS` fixes it) and reuses `.brain/cache/` copies
-of unchanged files across BRAINLLM upgrades; `staticOutput.compression:'fast'` trades a few bytes for much less time.
+of unchanged files across BRAINLLM upgrades; `staticOutput.compression:'fast'` trades a few bytes for much less time; a page it puts over
+`budget.viewKB` is recompressed with the smallest gzip, so the budget passes or fails as with `small`.
 Static-only brain.json `staticOutput` optionally selects `js`, `css`, `images` and `assets` folders (safe relative URL
 paths; `.` means the export root). Defaults preserve the usual output. `inlineCss:false` emits small stylesheets too;
 `compression:'fast'|'small'` chooses encoding effort (small default), with actual-byte budgets. Original public/ URLs

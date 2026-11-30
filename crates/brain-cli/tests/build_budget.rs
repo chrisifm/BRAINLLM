@@ -57,3 +57,42 @@ fn a_site_outside_the_socket_origins_is_named_with_its_environment() {
     let out = run(&app, &["build", "--site", "https://other.dev", "--progress=off"], false);
     assert!(out.contains("https://other.dev") && out.contains("https://listed.dev") && out.contains("`production` build"), "{out}");
 }
+
+/// `staticOutput.compression: "fast"` only changes how long a build takes: a page its fast gzip puts over budget.viewKB
+/// is measured and served with the smallest gzip, so a budget the `small` build passes never fails in `fast`.
+#[test]
+fn fast_compression_never_fails_a_budget_the_small_build_passes() {
+    let root = std::env::temp_dir().join(format!("brain-budget-fast-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    run(&root, &["new", "site", "--static"], true);
+    let app = root.join("site");
+    // long repetitive markup, where a bounded lazy parse compresses worse than the optimal one
+    let home = std::fs::read_to_string(app.join("views/home.brain")).unwrap();
+    let rows: String = (0..800).map(|i| format!("  <p>Lesson {i} repeats the same short note about subject {} of the course.</p>\n", i % 7)).collect();
+    std::fs::write(app.join("views/home.brain"), home.replacen("</main>", &format!("{rows}</main>"), 1)).unwrap();
+    let config = std::fs::read_to_string(app.join("brain.json")).unwrap();
+    let set = |compression: &str, view_kb: f64| {
+        let Json::Obj(mut entries) = Json::parse(&config).unwrap() else { panic!("object config") };
+        entries.retain(|(name, _)| name != "budget" && name != "staticOutput");
+        entries.push(("staticOutput".into(), Json::Obj(vec![("compression".into(), Json::str(compression))])));
+        entries.push(("budget".into(), Json::Obj(vec![("viewKB".into(), Json::Num(view_kb))])));
+        std::fs::write(app.join("brain.json"), Json::Obj(entries).stringify()).unwrap();
+    };
+    // the small build's exact view total, from its own budget message
+    set("small", 0.0);
+    let out = run(&app, &["build", "--progress=off"], false);
+    let at = out.find("budget.viewKB exceeded on /: ").unwrap_or_else(|| panic!("{out}")) + "budget.viewKB exceeded on /: ".len();
+    let small: f64 = out[at..].split(' ').next().unwrap().parse().unwrap();
+    set("small", small / 1024.0);
+    run(&app, &["build", "--progress=off"], true);
+    set("fast", small / 1024.0);
+    run(&app, &["build", "--progress=off"], true);
+    // what the report measures is what is served
+    let out = Json::parse(run(&app, &["build", "--json", "--progress=off"], true).trim()).unwrap();
+    let Json::Arr(rows) = out.get("report").unwrap() else { panic!("report array") };
+    let home = rows.iter().find(|r| r.get("route").and_then(Json::as_str) == Some("/")).unwrap();
+    let gz = std::fs::metadata(app.join("dist/index.html.gz")).unwrap().len();
+    assert_eq!(home.get("htmlGz"), Some(&Json::Num(gz as f64)));
+    std::fs::remove_dir_all(root).unwrap();
+}

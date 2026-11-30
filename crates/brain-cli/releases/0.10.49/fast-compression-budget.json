@@ -1,0 +1,14 @@
+{
+  "id": "fast-compression-budget",
+  "kind": "fix",
+  "title": "Fast compression never fails a view budget the small build passes",
+  "why": "After 0.10.48 a 2.0 MB static page measured 7% more with the fast gzip, so budget.viewKB failed a route that passed with small compression and in production.",
+  "changelog": [
+    "no longer fails `budget.viewKB` on a route",
+    "measured, and its `.gz` files served, with the smallest gzip"
+  ],
+  "guide": "SPEC.md",
+  "affects": [
+    "brain.json"
+  ]
+}

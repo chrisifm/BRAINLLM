@@ -2699,51 +2699,92 @@ fn build_inner_with_options(
     binary.extend(public_bin);
     let raw_of: HashMap<String, usize> = url_of.iter().map(|(n, u)| (key_of(u), modules[n].js.len())).collect();
     let sources: HashMap<String, String> = url_of.iter().map(|(node,url)| (key_of(url), match node {Node::File(path)=>path.clone(),Node::Runtime(path)=>format!("runtime/{path}"),Node::Worker(path)=>path.clone()})).collect();
+    // `staticOutput.compression: 'fast'` changes how long a build takes, never whether budget.viewKB passes: a page the
+    // fast gzip puts over the budget is measured, and served, with the default smallest gzip (the codec and cache of a
+    // `small` build) together with its JS and CSS, and the report is measured again. Only those pages pay for it.
+    let view_budget = if asset_layout.fast_compression { view_budget_bytes(&root) } else { None };
+    let mut smallest_pages: HashSet<String> = HashSet::new();
+    let mut page_sizes: HashMap<String, (usize, usize)> = HashMap::new();
     let mut ledger = Vec::new();
     let mut report = Vec::new();
-    for p in pages.iter().filter(|p| !p.route.starts_with('!')) {
-        let (mut js_raw, mut js_min, mut js_gz, mut css, mut css_gz) = (0, 0, 0, 0, 0);
-        let mut seen = HashSet::new();
-        // Conservative route graph: count each emitted JS/CSS asset once, including lazy chunks.
-        // Images/fonts are separate payloads, not view code. Incompressible files transfer raw bytes.
-        let mut queue = ledger::html_asset_refs(&p.html, &base);
-        queue.extend(ledger::initial_refs(&navigation::without_plan(&p.html), &p.file, &base)?);
-        while let Some(f) = queue.pop() {
-            if !seen.insert(f.clone()) { continue; }
-            // Service workers have an independent lifecycle and an explicit ledger bucket, outside the view budget.
-            if f == "sw.js" { continue; }
-            let Some(c) = ledger::emitted_text(&f, &files, &binary) else { continue };
-            let z = transfer_size(c.as_bytes(), binary.get(&format!("{f}.gz")).map(Vec::as_slice));
-            if f.ends_with(".css") || f.ends_with(".cssbrain") {
-                css += c.len();
-                css_gz += z;
-            } else if ledger::javascript(&f) {
-                js_min += c.len();
-                js_gz += z;
-                js_raw += raw_of.get(&f).copied().unwrap_or(c.len());
-                for (_, _, spec) in specifiers(c)? {
-                    if let Some(path) = ledger::asset_key(&spec, &f, &base) { queue.push(path); }
+    loop {
+        ledger.clear();
+        report.clear();
+        let mut over: Vec<(String, Vec<String>)> = Vec::new();
+        for p in pages.iter().filter(|p| !p.route.starts_with('!')) {
+            let (mut js_raw, mut js_min, mut js_gz, mut css, mut css_gz) = (0, 0, 0, 0, 0);
+            let mut seen = HashSet::new();
+            // Conservative route graph: count each emitted JS/CSS asset once, including lazy chunks.
+            // Images/fonts are separate payloads, not view code. Incompressible files transfer raw bytes.
+            let mut queue = ledger::html_asset_refs(&p.html, &base);
+            queue.extend(ledger::initial_refs(&navigation::without_plan(&p.html), &p.file, &base)?);
+            while let Some(f) = queue.pop() {
+                if !seen.insert(f.clone()) { continue; }
+                // Service workers have an independent lifecycle and an explicit ledger bucket, outside the view budget.
+                if f == "sw.js" { continue; }
+                let Some(c) = ledger::emitted_text(&f, &files, &binary) else { continue };
+                let z = transfer_size(c.as_bytes(), binary.get(&format!("{f}.gz")).map(Vec::as_slice));
+                if f.ends_with(".css") || f.ends_with(".cssbrain") {
+                    css += c.len();
+                    css_gz += z;
+                } else if ledger::javascript(&f) {
+                    js_min += c.len();
+                    js_gz += z;
+                    js_raw += raw_of.get(&f).copied().unwrap_or(c.len());
+                    for (_, _, spec) in specifiers(c)? {
+                        if let Some(path) = ledger::asset_key(&spec, &f, &base) { queue.push(path); }
+                    }
                 }
             }
+            ledger.push(ledger::page(&p.route,&p.file,&p.html,&base,&files,&binary,&sources)?);
+            let smallest = smallest_pages.contains(&p.file);
+            let (page_key, page_codec): (&str, fn(&[u8]) -> Vec<u8>) = if smallest { ("gz", gzip_smallest) } else { (gzip_key, gzip_of) };
+            let known = page_sizes.get(&p.file).copied();
+            let (html_gz, html_shared) = match known {
+                Some(sizes) => sizes,
+                None => {
+                    // A page rendered per request (`_server/pages`) has no `.gz` beside it: the server compresses the
+                    // response, so it is measured compressed like a prerendered page instead of raw.
+                    let page_gz: Option<Vec<u8>> = binary.get(&format!("{}.gz", p.file)).cloned().or_else(|| {
+                        p.file.starts_with("_server/").then(|| cached_codec(&root, page_key, p.html.as_bytes(), || Ok(page_codec(p.html.as_bytes()))).unwrap_or_else(|_| page_codec(p.html.as_bytes())))
+                    });
+                    // the page without its shared parts goes through the same codec and cache as the page's own .gz
+                    let shared = shared_html_size(&p.html, page_gz.as_deref(), |rest| cached_codec(&root, page_key, rest, || Ok(page_codec(rest))).unwrap_or_else(|_| page_codec(rest)));
+                    let sizes = (transfer_size(p.html.as_bytes(), page_gz.as_deref()), shared);
+                    page_sizes.insert(p.file.clone(), sizes);
+                    sizes
+                }
+            };
+            if let Some(limit) = view_budget
+                && !smallest
+                && (js_gz + css_gz + html_gz.saturating_sub(html_shared)) as f64 > limit
+            {
+                let code: Vec<String> = seen.iter().filter(|f| f.as_str() != "sw.js" && (f.ends_with(".css") || f.ends_with(".cssbrain") || ledger::javascript(f.as_str()))).cloned().collect();
+                over.push((p.file.clone(), code));
+            }
+            report.push(ReportRow { route: p.route.clone(), js_raw, js_min, js_gz, css, css_gz, html: p.html.len(), html_gz, html_shared });
         }
-        ledger.push(ledger::page(&p.route,&p.file,&p.html,&base,&files,&binary,&sources)?);
-        // A page rendered per request (`_server/pages`) has no `.gz` beside it: the server compresses the response,
-        // so it is measured compressed like a prerendered page instead of raw.
-        let page_gz: Option<Vec<u8>> = binary.get(&format!("{}.gz", p.file)).cloned().or_else(|| {
-            p.file.starts_with("_server/").then(|| cached_codec(&root, gzip_key, p.html.as_bytes(), || Ok(gzip_of(p.html.as_bytes()))).unwrap_or_else(|_| gzip_of(p.html.as_bytes())))
-        });
-        report.push(ReportRow {
-            route: p.route.clone(),
-            js_raw,
-            js_min,
-            js_gz,
-            css,
-            css_gz,
-            html: p.html.len(),
-            html_gz: transfer_size(p.html.as_bytes(), page_gz.as_deref()),
-            // the page without its shared parts goes through the same codec and cache as the page's own .gz
-            html_shared: shared_html_size(&p.html, page_gz.as_deref(), |rest| cached_codec(&root, gzip_key, rest, || Ok(gzip_of(rest))).unwrap_or_else(|_| gzip_of(rest))),
-        });
+        if over.is_empty() {
+            break;
+        }
+        for (file, code) in over {
+            let mut smaller: Vec<(String, Vec<u8>)> = Vec::new();
+            for path in std::iter::once(&file).chain(code.iter()) {
+                let key = format!("{path}.gz");
+                if !binary.contains_key(&key) {
+                    continue;
+                }
+                let text = if *path == file { pages.iter().find(|p| p.file == file).map(|p| p.html.as_str()) } else { ledger::emitted_text(path, &files, &binary) };
+                let Some(text) = text.map(str::as_bytes) else { continue };
+                let z = cached_codec(&root, "gz", text, || Ok(gzip_smallest(text))).unwrap_or_else(|_| gzip_smallest(text));
+                if z.len() < text.len() {
+                    smaller.push((key, z));
+                }
+            }
+            binary.extend(smaller);
+            page_sizes.remove(&file);
+            smallest_pages.insert(file);
+        }
     }
     let mut portable_names = HashSet::new();
     for path in files.keys().chain(binary.keys()) {
@@ -2794,6 +2835,16 @@ fn transfer_size(raw: &[u8], gzip: Option<&[u8]>) -> usize {
 /// The default precompression: optimal parsing, up to 15 passes (smallest output, slowest).
 fn gzip_smallest(data: &[u8]) -> Vec<u8> {
     gzip::gzip(data, 15)
+}
+
+/// `budget.viewKB` in bytes when brain.json declares a usable one; brain-cli reports an invalid one.
+fn view_budget_bytes(root: &Path) -> Option<f64> {
+    let src = std::fs::read_to_string(root.join("brain.json")).ok()?;
+    let json = brain_mcp::Json::parse(&src).ok()?;
+    match json.get("budget")?.get("viewKB")? {
+        brain_mcp::Json::Num(n) if n.is_finite() && *n >= 0.0 => Some(n * 1024.0),
+        _ => None,
+    }
 }
 
 /// The bytes of a page a view does not answer for: the framework's optional credit line and the tokens every route

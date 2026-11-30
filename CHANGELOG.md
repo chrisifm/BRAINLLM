@@ -9,6 +9,12 @@ Every npm package (`@christianirack/brainllm`, its seven native platform package
 
 ## [Unreleased]
 
+### Fixed
+
+- `staticOutput.compression: 'fast'` no longer fails `budget.viewKB` on a route the `small` build keeps under it: its
+  bounded gzip compressed a large repetitive page about 7% worse, so a page over the budget is now measured, and its
+  `.gz` files served, with the smallest gzip; only those pages pay for it.
+
 ## [0.10.48] - 2026-11-29
 
 ### Fixed
