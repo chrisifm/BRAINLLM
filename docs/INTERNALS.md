@@ -115,7 +115,8 @@ COMPILER assigns the next free code there in the same change that emits it, then
   (warning, edit removes it; `form()`'s `f.v.email` is exempt) · B0129 `location.assign|replace('/x')` or
   `location.href = '/x'` with an app path (warning, edit to `navigate('/x')`) · B0124 more than one export in a
   `.jsbrain` (exempt: `types.jsbrain`, which holds one `export const` per type, and `i18n`/`content` data) · B0127 DOM, UI state or a `.brain`
-  import inside a `*.worker.*` module (§35; replaces B0201 there). · B0136 (warning, 2026-11-29) a top-level `fx`
+  import inside a `*.worker.*` module (§35; replaces B0201 there). · B0139 also covers a parameter named like a
+  helper whose members it calls: `(text) => text.fold(text)` reads the string (2026-11-30). · B0136 (warning, 2026-11-29) a top-level `fx`
   that calls `navigate()` or a `server:` function, or reads a browser-only global as it runs (`localStorage`,
   `matchMedia`, `requestAnimationFrame`, `window.matchMedia(…)`; not inside callbacks, `if` branches, after an early
   `return`, in `try`, with a `typeof` guard or under `<meta client>`): the server render has none of them. A
@@ -761,6 +762,9 @@ be turned off.
   process to prevent a database-side timeout from hiding a shutdown wait, and requires autonomous bounded exit.
   Deadline exhaustion is a diagnosed CLI error (exit 2), not forced termination. The gate resumes that client in
   both normal and signal cleanup, verifies closed backend connections and listener, then restarts on the same port.
+- Schema privilege (2026-11-30): `CREATE TABLE IF NOT EXISTS` checks CREATE on the schema before it checks
+  existence, so an app role that owns its tables but lacks CREATE on `public` (the Postgres 15+ default) failed every
+  deploy with 42501. `_brain_migrations` and each resource table are created only when `to_regclass` finds none.
 - Migration boundaries (2026-11-05): db::migration_plan reads and validates the existing migration ledger without
   executing SQL migrations. approve-contract includes it before apply; migrate includes the pre-apply plan in its
   report. The phase is explicitly before-apply; CLI output separately reports observed framework applied,

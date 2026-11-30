@@ -371,6 +371,27 @@ fn importing_what_a_module_does_not_export() {
 }
 
 #[test]
+fn a_parameter_named_like_a_helper_hides_it() {
+    let b0139 = |path: &str, src: &str| {
+        let c = brain_parse::parse(src, Path::new(path)).unwrap();
+        brain_check::check(&c, &Ctx::default()).into_iter().filter(|d| d.code == "B0139").collect::<Vec<_>>()
+    };
+    // B0139: `text.fold` on a parameter named `text` reads the string, not the helper
+    let d = b0139("server/slug.jsbrain", "<meta server>\nexport const slugify = (text) => text.fold(text).toLowerCase()\n");
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert!(d[0].msg.contains("`text.fold"), "{}", d[0].msg);
+    let d = b0139("lib/slug.jsbrain", "export function slugify(text) {\n  return text.fuzzy(text, [])\n}\n");
+    assert_eq!(d.len(), 1, "{d:?}");
+    // the parameter's own string methods, another name and the helper itself are fine
+    for ok in [
+        "export const slugify = (text) => text.trim().toLowerCase()\n",
+        "export const slugify = (value) => text.fold(value)\n",
+    ] {
+        assert!(b0139("lib/slug.jsbrain", ok).is_empty(), "{ok}: {:?}", b0139("lib/slug.jsbrain", ok));
+    }
+}
+
+#[test]
 fn fx_starting_browser_only_work_during_ssr() {
     let b0136 = |src: &str| {
         let c = brain_parse::parse(src, Path::new("comp/step.brain")).unwrap();

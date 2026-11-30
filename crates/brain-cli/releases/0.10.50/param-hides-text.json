@@ -1,0 +1,14 @@
+{
+  "id": "param-hides-text",
+  "kind": "fix",
+  "title": "B0139 reports a parameter that hides the text helper",
+  "why": "A server module with (text) => text.fold(text) passed brain check and broke a production sign-up with text.fold is not a function.",
+  "changelog": [
+    "reports a parameter that hides the `text` helper",
+    "\"text.fold is not a function\" at run time"
+  ],
+  "guide": "SPEC.md",
+  "affects": [
+    "**/*.brain"
+  ]
+}

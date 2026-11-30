@@ -1130,6 +1130,38 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// B0139 for a parameter: `(text) => text.fold(text)` names the string `text`, so `text.fold` reads the string
+    /// instead of the framework helper and throws «text.fold is not a function» at run time (a reported app's sign-up
+    /// broke in production with 0 errors from `brain check`). Only a helper's own members count: `text.length` is fine.
+    fn param_hides_helper(&mut self, f: &Func) {
+        const HELPERS: &[(&str, &[&str])] = &[("text", &["fold", "distance", "fuzzy"])];
+        let mut names: Vec<&Ident> = Vec::new();
+        for p in &f.params {
+            p.bound_names(&mut names);
+        }
+        for id in names {
+            let Some((_, members)) = HELPERS.iter().find(|(h, _)| *h == id.name) else { continue };
+            let mut hit: Option<String> = None;
+            let mut look = |e: &Expr| {
+                if hit.is_none()
+                    && let Expr::Call { callee, .. } = e
+                    && let Expr::Member { obj, prop: MemberProp::Name(m), .. } = callee.unparen()
+                    && matches!(obj.unparen(), Expr::Ident(o) if o.name == id.name)
+                    && members.contains(&m.name.as_str())
+                {
+                    hit = Some(m.name.clone());
+                }
+            };
+            match &f.body {
+                FnBody::Expr(e) => each_expr(e, &mut look),
+                FnBody::Block(b) => security::walk(b, false, &mut |e, _, _| look(e)),
+            }
+            if let Some(m) = hit {
+                self.push("B0139", id.span, format!("this parameter `{0}` hides the framework helper `{0}`: `{0}.{m}(…)` reads the parameter and fails at run time", id.name), format!("rename the parameter (for example `value`) so `{0}.{m}(…)` reaches the helper", id.name));
+            }
+        }
+    }
+
     /// B0139 for a loop variable: `{#each items as t}` around `{t('key')}` (what `brain add locale` writes into an
     /// existing loop) calls the item instead of the translation function → «t is not a function» at run time.
     fn each_hides_primitive(&mut self, b: &EachBlock) {
@@ -1292,6 +1324,7 @@ impl<'a> Checker<'a> {
         let saved_outer = self.outer_fn;
         self.outer_fn = saved_outer.or(Some(f.span));
         self.fn_depth += 1;
+        self.param_hides_helper(f);
         self.scopes.push();
         for p in &f.params {
             self.scopes.declare_pat(p, Kind::Local);

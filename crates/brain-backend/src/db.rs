@@ -797,7 +797,11 @@ async fn migrate_reviewed(pool: &PgPool, resources: &[Resource], approved: &[Str
         .execute(&mut *tx)
         .await
         .map_err(safe)?;
-    sqlx::raw_sql("CREATE TABLE IF NOT EXISTS public._brain_migrations(version integer PRIMARY KEY,name text NOT NULL,checksum text NOT NULL,applied_at timestamptz NOT NULL DEFAULT now())").execute(&mut *tx).await.map_err(safe)?;
+    // Postgres checks CREATE on the schema before IF NOT EXISTS: an app role that owns its tables but lacks CREATE on
+    // public (the default since Postgres 15) failed every deploy with 42501. Create only what is missing.
+    if !exists(&mut tx, "public._brain_migrations").await? {
+        sqlx::raw_sql("CREATE TABLE IF NOT EXISTS public._brain_migrations(version integer PRIMARY KEY,name text NOT NULL,checksum text NOT NULL,applied_at timestamptz NOT NULL DEFAULT now())").execute(&mut *tx).await.map_err(safe)?;
+    }
     let installed = ledger(&mut tx).await?;
     if !installed.is_empty() && installed.len() < MIGRATIONS.len() {
         crate::log_line!("{}", json!({"schemaVersion":1,"event":"migration-rollback-boundary","code":"MIGRATION_ROLLBACK_BOUNDARY",
@@ -862,8 +866,12 @@ async fn migrate_reviewed(pool: &PgPool, resources: &[Resource], approved: &[Str
         let table = table(r);
         // The legacy generated `search` column is preserved for existing data but removed from indexing/use.
         // Audited SQL: table/field identifiers pass Resource::validate; all request values remain bound.
+        // CREATE TABLE only when missing: the schema privilege check runs before IF NOT EXISTS (see `_brain_migrations`)
+        let create = if exists(&mut tx, &format!("public.{table}")).await? { String::new() } else {
+            format!("CREATE TABLE IF NOT EXISTS {table}(id uuid PRIMARY KEY,owner uuid NOT NULL REFERENCES _brain_users(id),data jsonb NOT NULL,created_at timestamptz NOT NULL DEFAULT now(),updated_at timestamptz NOT NULL DEFAULT now());")
+        };
         let ddl = format!(
-            "CREATE TABLE IF NOT EXISTS {table}(id uuid PRIMARY KEY,owner uuid NOT NULL REFERENCES _brain_users(id),data jsonb NOT NULL,created_at timestamptz NOT NULL DEFAULT now(),updated_at timestamptz NOT NULL DEFAULT now()); ALTER TABLE {table} ADD COLUMN IF NOT EXISTS search_text text NOT NULL DEFAULT ''; ALTER TABLE {table} ADD COLUMN IF NOT EXISTS search_vector tsvector NOT NULL DEFAULT ''::tsvector; DROP INDEX IF EXISTS {table}_search; CREATE INDEX IF NOT EXISTS {table}_fts ON {table} USING gin(search_vector); CREATE INDEX IF NOT EXISTS {table}_trgm ON {table} USING gin(search_text public.gin_trgm_ops); CREATE INDEX IF NOT EXISTS {table}_chronological ON {table}(created_at DESC,id DESC); CREATE INDEX IF NOT EXISTS {table}_owner_chronological ON {table}(owner,created_at DESC,id DESC);"
+            "{create} ALTER TABLE {table} ADD COLUMN IF NOT EXISTS search_text text NOT NULL DEFAULT ''; ALTER TABLE {table} ADD COLUMN IF NOT EXISTS search_vector tsvector NOT NULL DEFAULT ''::tsvector; DROP INDEX IF EXISTS {table}_search; CREATE INDEX IF NOT EXISTS {table}_fts ON {table} USING gin(search_vector); CREATE INDEX IF NOT EXISTS {table}_trgm ON {table} USING gin(search_text public.gin_trgm_ops); CREATE INDEX IF NOT EXISTS {table}_chronological ON {table}(created_at DESC,id DESC); CREATE INDEX IF NOT EXISTS {table}_owner_chronological ON {table}(owner,created_at DESC,id DESC);"
         );
         sqlx::raw_sql(sqlx::AssertSqlSafe(ddl))
             .execute(&mut *tx)
@@ -923,6 +931,11 @@ async fn backfill_added_defaults(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     }
     Ok(())
 }
+/// Whether a relation exists, without the schema CREATE privilege that `CREATE … IF NOT EXISTS` demands first.
+async fn exists(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, name: &str) -> Result<bool, String> {
+    sqlx::query_scalar::<_, bool>("SELECT to_regclass($1) IS NOT NULL").bind(name).fetch_one(&mut **tx).await.map_err(safe)
+}
+
 fn table(r: &Resource) -> String {
     // Resource is validated at service startup; keep this assertion next to every dynamic SQL identifier.
     assert!(crate::contract::identifier(&r.name));

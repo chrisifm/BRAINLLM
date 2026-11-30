@@ -1,0 +1,14 @@
+{
+  "id": "schema-create-privilege",
+  "kind": "fix",
+  "title": "Backend migrations run without CREATE on the public schema once their tables exist",
+  "why": "An app role that owned its tables but lacked CREATE on public failed every deploy with 42501, because CREATE TABLE IF NOT EXISTS checks the privilege first.",
+  "changelog": [
+    "no longer need CREATE on the `public` schema",
+    "checks that privilege before `IF NOT EXISTS`"
+  ],
+  "guide": "SPEC.md",
+  "affects": [
+    "brain.json"
+  ]
+}
