@@ -19,7 +19,8 @@ Every npm package (`@christianirack/brainllm`, its seven native platform package
   reads into an inline call either: the inlined body also ran during SSR and prerender.
 - An `fx` that reads a browser-only global while the page renders on the server (`localStorage`, `window`,
   `matchMedia`…) logs a `fix` pointing to `mounted()` next to "component failed during SSR", instead of a bare
-  `ReferenceError`.
+  `ReferenceError`. The specific `fix` of an "unhandled rejection" log is no longer replaced by the generic one
+  for its error type either.
 - The debug browser gives a cold Chrome 90 s to open its first tab before each call returns to the 30 s limit: on a
   loaded machine the first `Target.createTarget` timed out and the session never opened.
 
