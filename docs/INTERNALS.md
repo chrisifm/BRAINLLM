@@ -479,7 +479,7 @@ so in that mode it is enough for the server to map each one to its type.
   on `/_b/` · security headers. Also `_headers` (Netlify/Cloudflare Pages) and a Caddy block.
 - **Cloudflare:** its default cache decides by extension and these three are not on its list; the snippet documents the
   Cache Rule for `/_b/*` (or "Respect origin" with the `Cache-Control`). Without that rule they are not cached at the edge.
-- Installing the snippet on Chris's droplet goes through `/ci-cd-manager`, never by hand.
+- Install the snippet through the deployment pipeline of the server that hosts the app, never by hand.
 
 ## 11. Code protection in production (fixed 2026-10-13)
 
