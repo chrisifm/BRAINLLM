@@ -1793,6 +1793,12 @@ fn build_inner_with_options(
                     }
                 })
         });
+        // `fx` runs while the script executes (SPEC): a view that reaches one mounts on load, never as an island that
+        // waits for the first event (a prerendered view without `load` kept its initial state forever).
+        let live = live || reach.iter().any(|n| {
+            let src = files.get(&key_of(&url_of[n])).map(String::as_str).unwrap_or("");
+            matches!(n, Node::File(_)) && brain_min::imported_names(src, &|sp: &str| sp == core).is_ok_and(|names| names.iter().any(|x| x == "f" || x == "fx"))
+        });
         let interactive = has_load
             || *ssr
             || live

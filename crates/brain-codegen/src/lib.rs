@@ -414,9 +414,8 @@ pub(crate) struct Gen<'a> {
     pub(crate) store_id: Option<String>,
     /// Names imported from `channels/*.jsbrain`: stores read reactively (their fields are signal getters).
     pub(crate) channel_names: HashSet<String>,
-    /// Production folding (INTERNALS §13): `sig`/`drv` that compile to plain constants, `fx` run directly.
+    /// Production folding (INTERNALS §13): `sig`/`drv` that compile to plain constants.
     pub(crate) folded: HashSet<String>,
-    pub(crate) folded_fx: HashSet<u32>,
     /// Stateless `ui/` components inlined into this one (INTERNALS §13), by local name.
     pub(crate) inline: HashMap<String, inline::Inline>,
     /// Inlined uses being generated (innermost last).
@@ -457,9 +456,11 @@ fn native_node_bindings(c: &Component, top: &HashMap<String, Kind>) -> HashSet<S
         }).collect()
 }
 
-/// Signals never written, derived values and effects that read nothing reactive (fixed point, conservative:
-/// shadowing is ignored and any call to a user function counts as reactive).
-fn fold_plan(c: &Component) -> (HashSet<String>, HashSet<u32>) {
+/// Signals never written and derived values that read nothing reactive (fixed point, conservative: shadowing is
+/// ignored and any call to a user function counts as reactive). Effects are never folded: an inline effect body ran
+/// during SSR and prerender, and left no `fx` import, so a prerendered view became an island whose effect waited for
+/// the first user event.
+fn fold_plan(c: &Component) -> HashSet<String> {
     use brain_parse::visit::Uses;
     let all = Uses::component(c);
     let top = scope::top_bindings(c);
@@ -516,39 +517,7 @@ fn fold_plan(c: &Component) -> (HashSet<String>, HashSet<u32>) {
         }
         folded.extend(more);
     }
-    let r = reactive(&folded);
-    let mut fxs = HashSet::new();
-    for s in &c.script {
-        if let Stmt::Expr { expr, .. } = s
-            && let Expr::Call { callee, args, span, .. } = expr.unparen()
-            && matches!(callee.unparen(), Expr::Ident(k) if k.name == "fx")
-            && let Some(Expr::Func(f)) = args.first().map(Expr::unparen)
-            && f.params.is_empty()
-            && !returns(&f.body)
-            && pure(&args[0], &r)
-        {
-            fxs.insert(span.start);
-        }
-    }
-    (folded, fxs)
-}
-
-/// Whether a function body returns anything (an effect's cleanup).
-fn returns(b: &FnBody) -> bool {
-    fn s(st: &Stmt) -> bool {
-        match st {
-            Stmt::Return { arg, .. } => arg.is_some(),
-            Stmt::If { cons, alt, .. } => s(cons) || alt.as_deref().is_some_and(s),
-            Stmt::Block { body, .. } => body.iter().any(s),
-            Stmt::ForOf { body, .. } => s(body),
-            Stmt::Try { block, handler, finalizer, .. } => block.iter().chain(handler.iter().flatten()).chain(finalizer.iter().flatten()).any(s),
-            _ => false,
-        }
-    }
-    match b {
-        FnBody::Expr(_) => true,
-        FnBody::Block(v) => v.iter().any(s),
-    }
+    folded
 }
 
 impl<'a> Gen<'a> {
@@ -1221,7 +1190,7 @@ fn head_html(g: &mut Gen, nodes: &[Node]) -> String {
 
 fn generate(c: &Component, opts: &Options, server_srcs: &HashSet<String>, inline: HashMap<String, inline::Inline>, title_template: Option<String>) -> Result<(String, String, String, Vec<String>, Vec<String>, brain_lex::ServerMetadata), Diag> {
     let mut top = scope::top_bindings(c);
-    let (folded, folded_fx) = if opts.dev || c.kind != FileKind::Component { (HashSet::new(), HashSet::new()) } else { fold_plan(c) };
+    let folded = if opts.dev || c.kind != FileKind::Component { HashSet::new() } else { fold_plan(c) };
     for n in &folded {
         top.insert(n.clone(), Kind::Const);
     }
@@ -1269,7 +1238,6 @@ fn generate(c: &Component, opts: &Options, server_srcs: &HashSet<String>, inline
         module: c.kind == FileKind::Module,
         bindable: c.props.iter().filter(|p| p.bindable).map(|p| p.name.clone()).collect(),
         folded,
-        folded_fx,
         inline,
         frames: Vec::new(),
         inlined_sources: BTreeSet::new(),

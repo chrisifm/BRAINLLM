@@ -9,6 +9,20 @@ Every npm package (`@christianirack/brainllm`, its seven native platform package
 
 ## [Unreleased]
 
+## [0.10.53] - 2026-12-01
+
+### Fixed
+
+- A prerendered view without `load` whose `fx` sets its state now runs that effect on load: it shipped as an island
+  that hydrated on the first user event, so a view that read saved state in `fx` stayed in its initial state under
+  `brain build` + `brain start` (it worked in `brain run`). Production no longer folds an effect without reactive
+  reads into an inline call either: the inlined body also ran during SSR and prerender.
+- An `fx` that reads a browser-only global while the page renders on the server (`localStorage`, `window`,
+  `matchMedia`…) logs a `fix` pointing to `mounted()` next to "component failed during SSR", instead of a bare
+  `ReferenceError`.
+- The debug browser gives a cold Chrome 90 s to open its first tab before each call returns to the 30 s limit: on a
+  loaded machine the first `Target.createTarget` timed out and the session never opened.
+
 ## [0.10.52] - 2026-11-30
 
 ### Fixed

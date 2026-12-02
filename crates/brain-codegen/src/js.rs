@@ -602,14 +602,6 @@ impl Gen<'_> {
                 let top = self.module && self.indent == 0;
                 format!("{p}{};\n", self.var_decl(v, top))
             }
-            // Folded effect (§13): reads nothing reactive and returns no cleanup → its body runs inline.
-            Stmt::Expr { expr: Expr::Call { args, span, .. }, .. }
-                if self.folded_fx.contains(&span.start)
-                    && let Some(Expr::Func(f)) = args.first().map(Expr::unparen)
-                    && let FnBody::Block(b) = &f.body =>
-            {
-                format!("{p}{}\n", self.block(b))
-            }
             Stmt::Expr { expr, .. } => {
                 let e = self.expr(expr);
                 // Parenthesize ambiguous statement starts, including regex after an emitter-added block.

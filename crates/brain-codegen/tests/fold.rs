@@ -1,5 +1,5 @@
-//! #34 (INTERNALS §13): production folding of signals never written, constant derived values and effects
-//! without reactive reads; dev keeps everything reactive (HMR).
+//! #34 (INTERNALS §13): production folding of signals never written and constant derived values; effects are
+//! never folded (they mount the view on load and stay out of SSR timing); dev keeps everything reactive (HMR).
 
 use std::path::Path;
 
@@ -29,8 +29,9 @@ fn constants_fold_in_production() {
     // Written or derived from a written sig: stays reactive.
     assert!(js.contains("const n = sig("), "{js}");
     assert!(js.contains("const double = drv("), "{js}");
-    // The pure effect runs inline; the reactive one and the one with cleanup stay effects.
-    assert_eq!(js.matches("fx(").count(), 2, "{js}");
+    // Every effect stays an effect, also one without reactive reads: inlined, its body ran during SSR and left no
+    // `fx` import, so a prerendered view without `load` waited for the first event before running it.
+    assert_eq!(js.matches("fx(").count(), 3, "{js}");
     // A folded value is read directly, without `.v`.
     assert!(!js.contains("label.v") && !js.contains("title.v"), "{js}");
 }

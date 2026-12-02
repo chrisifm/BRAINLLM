@@ -550,8 +550,10 @@ Principle: everything that can be decided at build is not decided in the browser
 machine-JS code with no abstraction layers.
 
 COMPILER:
-- Signal folding: `sig` never written → constant; `drv` of constants → literal value; effects without
-  reactive dependencies → a direct call on mount. No reactive node, no subscription.
+- Signal folding: `sig` never written → constant; `drv` of constants → literal value. No reactive node, no
+  subscription. Effects are never folded (since 0.10.53): an inlined body ran during SSR and prerender, and left no
+  `fx` import, so a prerendered view without `load` shipped as an island and its effect waited for the first event.
+  The pack treats a view that reaches `fx` as live: it mounts on load.
 - Precomputed DOM paths: codegen emits exact `firstChild`/`nextSibling` per hole (no `querySelector`).
   Release 0.5.0 constructs each access expression without repeatedly formatting its growing prefix; emitted
   expressions are unchanged. Sharing additional parent references is a separate optimization, not established here.

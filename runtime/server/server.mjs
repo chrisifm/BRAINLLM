@@ -1051,6 +1051,12 @@ function faqJsonld(body, page) {
   return `<script type="application/ld+json">${jsonInHtml({ '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: qs })}</script>`
 }
 
+// `fx` and `drv` run while the script executes, on the server too (SPEC): a browser-only global read there fails
+// the render. The log says where that code belongs instead of a bare ReferenceError.
+const BROWSER_ONLY = /^(localStorage|sessionStorage|window|document|navigator|location|indexedDB|matchMedia|requestAnimationFrame|IntersectionObserver|ResizeObserver) is not defined/
+const ssrFix = f => f.e?.name === 'ReferenceError' && BROWSER_ONLY.test(f.e.message || '')
+  ? { fix: `${f.e.message.split(' ')[0]} exists only in the browser and ${f.w || 'this code'} also runs on the server: read it inside mounted(() => { … }) (browser only, after the page is in the DOM)` }
+  : {}
 // A promise nobody awaited or caught (an async call started inside fx, a handler, a timer) rejects with no owner. Node's
 // default for that is to end the process, which drops every request in flight (nginx 502, curl "empty reply"). Every
 // server created here registers a sink instead: during a render the failure joins that page's component failures; after
@@ -1692,7 +1698,7 @@ export function createServer(o = {}) {
       return failPage(res, 500, rid)
     }
     // a component that failed shows its fallback inside the page (still 200); the error goes to the log with the rid
-    for (const f of failed || []) log('error', 'component failed during SSR', { rid, path: url.pathname, comp: f.comp, where: f.w, ...trace(f.e) })
+    for (const f of failed || []) log('error', 'component failed during SSR', { rid, path: url.pathname, comp: f.comp, where: f.w, ...trace(f.e), ...ssrFix(f) })
     const page = readFileSync(file(route.page), 'utf8')
       .replace('<!--brain:ssr-->', () => body)
       .replace('<!--brain:props-->', () => jsonInHtml(props))
@@ -1807,7 +1813,7 @@ export function createServer(o = {}) {
     if (req.$brainFailedReads) softFailure(req, rid, url, 200)
     try {
       const { body, failed } = await (queue = queue.then(() => render(route, props, null, at, rid), () => render(route, props, null, at, rid)))
-      for (const f of failed || []) log('error', 'component failed during SSR', { rid, path: url.pathname, comp: f.comp, where: f.w, ...trace(f.e) })
+      for (const f of failed || []) log('error', 'component failed during SSR', { rid, path: url.pathname, comp: f.comp, where: f.w, ...trace(f.e), ...ssrFix(f) })
       // the 200 is already out: a page rendered without its data at least stays out of the index
       const stale = req.$brainFailedReads?.temporary ? '<meta name="robots" content="noindex">' : ''
       const pm = params && Object.keys(params).length ? `<meta name="brain-params" content="${esc(JSON.stringify(params))}">` : ''

@@ -28,6 +28,9 @@ export default function Late() { fx(() => { Promise.reject(new TypeError('late r
 w('_b/rpcfx.js', `import { tpl, fx, rpc } from '/_b/brain.js'
 export default function Rpc() { fx(() => { rpc('k3x9/list', []).then(() => { globalThis.__rpcResolved = true }) }); return tpl('<p class="rpc">kept</p>')() }
 `)
+w('_b/store.js', `import { tpl, fx } from '/_b/brain.js'
+export default function Store() { fx(() => { localStorage.getItem('saved') }); return tpl('<p class="store">kept</p>')() }
+`)
 w('_b/ld.js', `import { tpl } from '/_b/brain.js'
 export default function Ld() { return tpl('<h1>Room</h1>')() }
 Ld.seo = () => ({ title: 'Room', jsonld: [{ '@type': 'BreadcrumbList', itemListElement: [] }, { '@context': 'https://schema.org', '@type': 'Product', name: 'Room' }] })
@@ -47,7 +50,7 @@ w('_server/busy.mjs', `export async function load(ctx) {
 }`)
 w('_server/pages/page.html', '<!doctype html><html><head><title>Page</title></head><body><div id="brain-view"><!--brain:ssr--></div><script type="application/json" id="brain-props"><!--brain:props--></script></body></html>')
 const route = (path, view) => ({ path, view, layouts: [], server: null, page: '_server/pages/page.html' })
-w('_server/manifest.json', JSON.stringify({ v: 1, build: 'e1', core: '/_b/brain.js', routes: [route('/guarded', '/_b/guarded.js'), route('/bare', '/_b/bare.js'), route('/late', '/_b/late.js'), route('/faq', '/_b/faq.js'), route('/rpcfx', '/_b/rpcfx.js'), route('/ld', '/_b/ld.js'), { ...route('/busy', '/_b/bare.js'), server: '_server/busy.mjs' }] }))
+w('_server/manifest.json', JSON.stringify({ v: 1, build: 'e1', core: '/_b/brain.js', routes: [route('/guarded', '/_b/guarded.js'), route('/bare', '/_b/bare.js'), route('/late', '/_b/late.js'), route('/faq', '/_b/faq.js'), route('/rpcfx', '/_b/rpcfx.js'), route('/ld', '/_b/ld.js'), route('/store', '/_b/store.js'), { ...route('/busy', '/_b/bare.js'), server: '_server/busy.mjs' }] }))
 
 const { createServer } = await import('../server/server.mjs')
 const logs = []
@@ -78,6 +81,25 @@ test('a guarded component that fails in an fx: one structured log with the rid, 
   assert.equal(failed[0].where, 'fx')
   assert.equal(failed[0].comp, 'comp/bad.brain')
   assert.ok(!JSON.stringify(failed[0]).includes('binding exploded'))
+})
+
+test('an fx that reads a browser-only global on the server: the log points to mounted() instead of a bare ReferenceError', async () => {
+  logs.length = 0
+  const r = await fetch(base + '/store', { headers: { 'x-request-id': 'req-ls1' } })
+  assert.equal(r.status, 200)
+  assert.match(await r.text(), /<p class="store">kept<\/p>/)
+  const failed = logs.filter(l => l.msg === 'component failed during SSR')
+  assert.equal(failed.length, 1)
+  assert.equal(failed[0].where, 'fx')
+  assert.match(failed[0].fix, /^localStorage exists only in the browser and fx also runs on the server: read it inside mounted\(/)
+})
+
+test('an fx failure that is not a browser global keeps its own log without the mounted() hint', async () => {
+  logs.length = 0
+  await (await fetch(base + '/bare', { headers: { 'x-request-id': 'req-ls2' } })).text()
+  const failed = logs.filter(l => l.msg === 'component failed during SSR')
+  assert.equal(failed.length, 1)
+  assert.ok(!String(failed[0].fix || '').includes('mounted('), JSON.stringify(failed[0]))
 })
 
 test('the fallback of a component that failed on the server names the request, so a report finds the log line', async () => {

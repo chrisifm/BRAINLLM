@@ -22,12 +22,15 @@ impl Browser {
         }
         // Long session: the watchdog only guards against a Chrome hung for hours.
         let mut chrome = Chrome::launch(Duration::from_secs(12 * 3600)).map_err(|e| e.to_string())?;
-        // one tool call never blocks the MCP server: each CDP answer has 30 s at most (QA #294)
-        chrome.deadline = Some(Duration::from_secs(30));
+        // A cold Chrome on a loaded machine can take longer than one call's budget to open its first tab (a CI runner
+        // timed out on Target.createTarget at 30 s): startup gets 90 s, still bounded.
+        chrome.deadline = Some(Duration::from_secs(90));
         let session = chrome.new_page()?;
         for d in ["Runtime.enable", "Page.enable", "Accessibility.enable"] {
             chrome.call(Some(&session), d, Json::Obj(vec![]))?;
         }
+        // one tool call never blocks the MCP server: each CDP answer has 30 s at most (QA #294)
+        chrome.deadline = Some(Duration::from_secs(30));
         Ok(Browser { chrome, session, origin: origin.trim_end_matches('/').to_string() })
     }
 
