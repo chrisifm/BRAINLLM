@@ -129,6 +129,19 @@ pub fn shared(c: &Component) -> Shared {
         u.stmt(s);
         client_roots.extend(u.reads.into_iter().chain(u.calls));
     }
+    // `<meta seo … jsonld={…}>` values and the `<head>` block are evaluated by the server module (`seo(props)`,
+    // `head(props)`) at SSR and prerender: the constants and pure functions they read go there too. The client keeps
+    // its own copy (`View.seo`, `View.head` for navigation), so they are client roots as well.
+    let mut u = Uses::default();
+    u.nodes(&c.head);
+    for m in &c.meta {
+        if let Some(e) = &m.expr {
+            u.expr(e);
+        }
+    }
+    let seo_reads: HashSet<String> = u.reads.into_iter().chain(u.calls).collect();
+    server_roots.extend(seo_reads.iter().cloned());
+    client_roots.extend(seo_reads);
     let mut u = Uses::default();
     u.nodes(&c.template);
     for p in &c.props {

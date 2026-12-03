@@ -163,7 +163,8 @@ without a new page for search. It must be literal, and it has no effect on a pre
 A parameter named `page` in that list is checked: `?page=1` answers 301 to the base URL, and a value that is not a page number answers 404. A page past the last one stays your `load`'s `notFound`.
 Values may be expressions from `load` props: `<meta seo title={props.user.name} description={props.user.bio}
 jsonld={{ '@type': 'Person', name: props.user.name }}>` (an object or an array; each node without `@context` gets
-`https://schema.org`). Site defaults live in `app.brain`:
+`https://schema.org`). They run on the server: besides `props` they see imports and `const`s built only from literals;
+anything computed goes in a `lib/` function called there (`jsonld={personLd()}`), never a `sig`/`drv` (B0141). Site defaults live in `app.brain`:
 `<meta seo titleTemplate="%s · Nimbus" og:image="/og.png" twitter="@nimbus">`. Any other tag goes in a `<head>` block of
 the view (merged, deduplicated by name/property); a plain `<meta name|property|http-equiv>` at the view's root is moved
 there too. Per-page Referrer-Policy: `<meta name="referrer" content="no-referrer">` (overrides the default header). When a

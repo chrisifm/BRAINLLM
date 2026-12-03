@@ -183,3 +183,17 @@ first();second();
     let result=Command::new("node").args(["--input-type=module","--eval",&script]).output().unwrap();
     assert!(result.status.success(),"{}",String::from_utf8_lossy(&result.stderr));
 }
+
+#[test]
+fn inlined_ui_without_script_brings_its_t_import() {
+    // A scriptless `ui/` child calling `t('k')` in markup is inlined: the parent must import `t` even though its own
+    // source never names it (prerender failed with "t is not defined" in the layout).
+    const FOOTER: &str = "<footer>{t('k')}</footer>";
+    const LAYOUT: &str = "<script>\nimport Foot from '../ui/foot.brain'\n</script>\n<main><slot /></main>\n<Foot />";
+    let root = app("t-inline", &[("ui/foot.brain", FOOTER), ("views/_layout.brain", LAYOUT)]);
+    let opts = brain_codegen::Options { root: Some(root.clone()), runtime: "./brain.js".into(), ..Default::default() };
+    let js = brain_codegen::compile_with(LAYOUT, Path::new("views/_layout.brain"), &opts).unwrap_or_else(|d| panic!("{d:#?}")).js;
+    assert!(!js.contains("ui/foot.brain"), "the child is inlined:\n{js}");
+    assert!(js.contains("t(\"k\")") || js.contains("t('k')"), "the call stays (no build-time text):\n{js}");
+    assert!(js.contains("import { t") && js.contains("brain-i18n.js"), "t is imported:\n{js}");
+}

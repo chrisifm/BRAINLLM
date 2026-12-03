@@ -1393,7 +1393,12 @@ fn generate(c: &Component, opts: &Options, server_srcs: &HashSet<String>, inline
     ui.retain(|n| mentions(&body, n));
     let declared: HashSet<String> = scope::top_bindings(c).into_keys().collect();
     // `scope()` wraps the export when the component provides context (see below); `expose()` is in the body.
-    let author = author_names(c);
+    // An inlined `ui/` child (INTERNALS §13) writes its markup here: the primitives it calls (`t('k')` with no
+    // script) are this module's to import, though the parent's own source never names them.
+    let mut author = author_names(c);
+    for i in g.inline.values().filter(|i| g.inlined_sources.contains(&i.source)) {
+        author.extend(author_names(&i.comp));
+    }
     let provides = if mentions(&body, "provide") && author.contains("provide") { "scope()" } else { "" };
     js.push_str(&auto_imports(&format!("{module_fns}{body}{provides}"), &declared, &ui, opts, g.uses_i18n, &author, false));
     js.push_str(&types_import(&g, c, &declared, opts));

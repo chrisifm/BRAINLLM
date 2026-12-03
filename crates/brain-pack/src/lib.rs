@@ -751,6 +751,17 @@ impl LocaleLinks {
 
     /// Compiled templates may already carry the app base before locale rewriting.
     pub fn html_with_base(&self, doc: &str, base: &str) -> String {
+        self.rewrite(doc, base, &|tag| !tag.contains(" hreflang="))
+    }
+
+    /// Links that name this language on purpose (`<a href="/about" hreflang="es">`, i18n guide): written in the default
+    /// language's form, they get this language's path, so the page works before (or without) scripts.
+    pub fn hreflang_with_base(&self, doc: &str, base: &str, locale: &str) -> String {
+        let want = [format!(" hreflang=\"{locale}\""), format!(" hreflang='{locale}'"), format!(" hreflang={locale} "), format!(" hreflang={locale}>")];
+        self.rewrite(doc, base, &|tag| want.iter().any(|w| tag.contains(w.as_str())))
+    }
+
+    fn rewrite(&self, doc: &str, base: &str, pick: &dyn Fn(&str) -> bool) -> String {
         let mut out = String::with_capacity(doc.len() + 64);
         let mut rest = doc;
         while let Some(at) = rest.find('<') {
@@ -772,7 +783,7 @@ impl LocaleLinks {
             };
             let close = tail.find('>').unwrap_or(tail.len() - 1) + 1;
             let tag = &tail[..close];
-            let new = tag.find(&format!(" {attr}")).filter(|_| !tag.contains(" hreflang=")).and_then(|i| {
+            let new = tag.find(&format!(" {attr}")).filter(|_| pick(tag)).and_then(|i| {
                 let v = i + 1 + attr.len();
                 let q = tag[v..].chars().next().filter(|c| *c == '"' || *c == '\'')?;
                 let end = tag[v + 1..].find(q)? + v + 1;
@@ -2058,6 +2069,8 @@ fn build_inner_with_options(
     let hydrate_tag = format!("<script type=\"module\">{http_import}import{{h}}from\"{core}\";h()</script>");
     let island_preload = url_of.get(&Node::Runtime("brain-island.js".into())).map(|u| format!("<link rel=\"modulepreload\" href=\"{u}\">")).unwrap_or_default();
     let seo_always=std::fs::read_to_string(input.root.join("brain.json")).ok().and_then(|s|brain_lex::Json::parse(&s).ok()).and_then(|j|j.get("seo").and_then(|j|j.get("trailingSlash")).and_then(brain_lex::Json::as_str).map(|s|s=="always")).unwrap_or(false);
+    // `<a href="/about" hreflang="es">` on any page names the Spanish page: one table per non-default language.
+    let hreflang_links: Vec<(String, LocaleLinks)> = i18n.as_ref().map(|(def, locales)| locales.iter().filter(|l| *l != def).map(|l| (l.clone(), LocaleLinks::of(&input.root, l, true))).collect()).unwrap_or_default();
     let mut pages = Vec::new();
     for p in plans {
         let r = rendered.get(&p.route).and_then(|r| r.as_ref().ok());
@@ -2224,10 +2237,15 @@ fn build_inner_with_options(
             None => format!("<!doctype html>{}{doc}", head),
         };
         let html = prerender::dedupe_head(&html);
-        let html = match &links {
+        let mut html = match &links {
             Some(t) => t.html_with_base(&html, &pre),
             None => html,
         };
+        for (locale, t) in &hreflang_links {
+            if html.contains(" hreflang=") {
+                html = t.hreflang_with_base(&html, &pre, locale);
+            }
+        }
         let file = if p.ssr {
             format!("_server/pages/{}.html", content_hash(&p.route))
         } else if measure && routes::is_dynamic(&p.route) {
@@ -3311,6 +3329,11 @@ mod tests {
         let doc = "<a href=\"/about\">A</a><a hreflang=\"en\" href=\"/about\">B</a><link rel=\"alternate\" href=\"/about\"><script>x=\"<a href='/about'>\"</script><form action=\"/about\"></form><a class=\"c\" href='/'>H</a>";
         assert_eq!(t.html(doc), "<a href=\"/es/about\">A</a><a hreflang=\"en\" href=\"/about\">B</a><link rel=\"alternate\" href=\"/about\"><script>x=\"<a href='/about'>\"</script><form action=\"/es/about\"></form><a class=\"c\" href='/es'>H</a>");
         assert_eq!(t.pattern(), "^(?:|/about|/posts/[^/]+)/?$");
+        // A link that names the language on purpose gets that language's path in the HTML (no JS needed); other
+        // languages, plain links and links already in the language stay.
+        let doc = "<a href=\"/contact\" hreflang=\"es\">ES</a><a hreflang='es' href=\"/\">Inicio</a><a href=\"/about\" hreflang=\"fr\">FR</a><a href=\"/about\">EN</a><a href=\"/es/contacto\" hreflang=\"es\">ok</a>";
+        assert_eq!(t.hreflang_with_base(doc, "", "es"), "<a href=\"/es/contacto\" hreflang=\"es\">ES</a><a hreflang='es' href=\"/es\">Inicio</a><a href=\"/about\" hreflang=\"fr\">FR</a><a href=\"/about\">EN</a><a href=\"/es/contacto\" hreflang=\"es\">ok</a>");
+        assert_eq!(t.hreflang_with_base("<a href=\"/app/about\" hreflang=\"es\">ES</a>", "/app", "es"), "<a href=\"/app/es/about\" hreflang=\"es\">ES</a>");
     }
 
     #[test]

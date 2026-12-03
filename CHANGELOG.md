@@ -9,6 +9,24 @@ Every npm package (`@christianirack/brainllm`, its seven native platform package
 
 ## [Unreleased]
 
+## [0.10.54] - 2026-12-03
+
+### Fixed
+
+- A `ui/` component with no `<script>` that calls `t('key')` in its markup no longer breaks prerender with «t is not
+  defined»: when it is inlined into its parent, the parent imports the primitives the child calls.
+- `<a href="/about" hreflang="es">` now gets the Spanish path (`/es/…`, or the translated `<meta route>`) in the HTML the
+  build writes, on every page, as the i18n guide says; before, it kept `/about` and led to the same page without JS.
+- `<meta seo>` values (and the `<head>` block) may read literal `const`s of the view's `<script>`: they are copied into
+  the server module, where SSR and prerender evaluate them.
+
+### Added
+
+- B0141 (error): a `<meta seo>` value reads a binding the server cannot see (state, a computed `const`); the fix
+  points to `props` or a `lib/` function.
+- B0140 (warning): a `drv` or `sig` called like a function (`enPath()`), which throws once a production build
+  folds the `drv` to its value.
+
 ## [0.10.53] - 2026-12-01
 
 ### Fixed

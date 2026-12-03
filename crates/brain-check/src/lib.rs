@@ -496,6 +496,7 @@ pub fn check(c: &Component, ctx: &Ctx) -> Vec<Diag> {
     ck.runaway();
     ck.security();
     ck.seo_rules();
+    ck.seo_server_reads();
     ck.tools();
     ck.worker_rules();
     ck.quality();
@@ -1917,6 +1918,56 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// B0141: `<meta seo>` values run in the server module at SSR and prerender, which sees imports, `load` props and the
+    /// constants and pure functions copied there (servershare), never the component's state or other locals.
+    fn seo_server_reads(&mut self) {
+        if self.c.kind != FileKind::Component {
+            return;
+        }
+        let top = scope::top_bindings(self.c);
+        let mut found = Vec::new();
+        for m in &self.c.meta {
+            let Some(e) = &m.expr else { continue };
+            let mut u = brain_parse::visit::Uses::default();
+            u.expr(e);
+            let mut names: Vec<String> = u.reads.into_iter().chain(u.calls).filter(|n| matches!(top.get(n.as_str()), Some(k) if !matches!(k, Kind::Import | Kind::LoadProps)) && !self.shared.contains(n) && !self.server_fns.contains(n.as_str())).collect();
+            names.sort();
+            names.dedup();
+            if let Some(n) = names.into_iter().next() {
+                found.push((m.span, m.name.clone(), n));
+            }
+        }
+        for (span, attr, n) in found {
+            self.push(
+                "B0141",
+                span,
+                format!("`<meta seo {attr}>` reads `{n}`, which the server cannot see while it renders the page"),
+                "build the value from literals in a `const`, from `props` (returned by `load`), or with a function imported from `lib/`: `jsonld={personLd()}`",
+            );
+        }
+    }
+
+    /// The top-level `let x = sig(…)` / `drv(() => …)` of `name` may hold a function (unknown counts as yes).
+    fn cell_may_hold_fn(&self, name: &str) -> bool {
+        let init = self.c.script.iter().find_map(|s| match s {
+            Stmt::Var(v) => v.decls.iter().find(|d| matches!(&d.pat, Pat::Ident(i) if i.name == name)).and_then(|d| d.init.as_ref()),
+            _ => None,
+        });
+        let Some(Expr::Call { callee, args, .. }) = init.map(Expr::unparen) else { return true };
+        let Some(arg) = args.first().map(Expr::unparen) else { return false };
+        match callee.unparen() {
+            Expr::Ident(c) if c.name == "sig" => matches!(arg, Expr::Func(_) | Expr::Ident(_) | Expr::Member { .. } | Expr::Call { .. }),
+            Expr::Ident(c) if c.name == "drv" => match arg {
+                Expr::Func(f) => match &f.body {
+                    FnBody::Expr(e) => !matches!(e.unparen(), Expr::Str { .. } | Expr::Num { .. } | Expr::Bool { .. } | Expr::Template { tag: None, .. } | Expr::Binary { .. } | Expr::Array { .. } | Expr::Object { .. }),
+                    FnBody::Block(_) => true,
+                },
+                _ => true,
+            },
+            _ => true,
+        }
+    }
+
     fn call(&mut self, callee: &Expr, args: &[Expr], span: Span) {
         if let Expr::Ident(p) = callee.unparen()
             && p.name == "provide"
@@ -1941,6 +1992,16 @@ impl<'a> Checker<'a> {
             };
             let cs = callee.span();
             self.push_info("B1308", span, format!("`console.{}` in BrainScript (normalized to `log`)", m.name), format!("use `log({args_src})`: it is stripped in build"), vec![(cs.start, cs.end, "log".into())]);
+        }
+        // B0140: `enPath()` on a `drv`/`sig` calls its value. A production build folds a constant `drv` to that value, so
+        // a string or number throws «… is not a function» while the page renders (the message names a minified variable).
+        if let Expr::Ident(id) = callee.unparen()
+            && let Some(k @ (Kind::Sig | Kind::Drv)) = self.scopes.lookup(&id.name)
+            && self.scopes.frames[1..].iter().all(|f| !f.contains_key(&id.name))
+            && !self.cell_may_hold_fn(&id.name)
+        {
+            let what = if k == Kind::Drv { "drv" } else { "sig" };
+            self.push("B0140", span, format!("`{0}` is a `{what}`: `{0}()` calls its value, which is not a function", id.name), format!("read it by name, without parentheses: `{}`", id.name));
         }
         match callee.unparen() {
             Expr::Ident(id) if self.scopes.lookup(&id.name).is_none() => match id.name.as_str() {
