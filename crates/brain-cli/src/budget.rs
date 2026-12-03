@@ -64,10 +64,42 @@ fn enforce_config(config: &Json, report: &[(String, [usize; 8])], document: &str
     if failures.is_empty() { Ok(near) } else { Err(failures.join("\n")) }
 }
 
+/// `comp/chart.brain 9.1 KiB, lib/fmt.jsbrain 4.0 KiB`: a page's largest files, compressed.
+pub(crate) fn list_heaviest(files: &[(String, usize)]) -> String {
+    files.iter().map(|(name, bytes)| format!("{name} {:.1} KiB", *bytes as f64 / 1024.0)).collect::<Vec<_>>().join(", ")
+}
+
+/// Adds each failing route's largest JS/CSS files to its `budget.viewKB exceeded` line, so the fix starts at the
+/// component or library that weighs most instead of at the route total.
+pub(crate) fn with_heaviest(error: &str, heaviest: &[(String, Vec<(String, usize)>)]) -> String {
+    error
+        .lines()
+        .map(|line| {
+            let route = line.strip_prefix("budget.viewKB exceeded on ").and_then(|rest| rest.split_once(": ")).map(|(route, _)| route);
+            match route.and_then(|route| heaviest.iter().find(|(r, files)| r == route && !files.is_empty())) {
+                Some((_, files)) => format!("{line}; largest files: {}", list_heaviest(files)),
+                None => line.to_string(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     fn cfg(s: &str) -> Json { Json::parse(s).unwrap() }
+    #[test]
+    fn a_failing_route_names_its_largest_files() {
+        let config = cfg(r#"{"budget":{"viewKB":0.5}}"#);
+        let error = enforce_config(&config, &[("/big".into(), [0,0,600,0,0,0,0,0]), ("/other".into(), [0,0,700,0,0,0,0,0])], "D").unwrap_err();
+        let heaviest = vec![("/big".to_string(), vec![("comp/chart.brain".to_string(), 3072), ("lib/fmt.jsbrain".to_string(), 1024)])];
+        let out = with_heaviest(&error, &heaviest);
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines.len(), 2, "{out}");
+        assert!(lines[0].starts_with("budget.viewKB exceeded on /big: ") && lines[0].ends_with("; largest files: comp/chart.brain 3.0 KiB, lib/fmt.jsbrain 1.0 KiB"), "{out}");
+        assert!(lines[1].starts_with("budget.viewKB exceeded on /other: ") && !lines[1].contains("largest files"), "{out}");
+    }
     #[test]
     fn exact_boundary_fractional_limits_and_each_route_are_enforced() {
         let config = cfg(r#"{"budget":{"viewKB":0.5}}"#);

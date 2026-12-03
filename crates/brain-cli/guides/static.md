@@ -120,6 +120,9 @@ llms.txt links to HTML pages instead of omitted Markdown copies. `seo.manifest`,
 control their generated files and matching links. Set the real public origin for absolute sitemap/canonical links. Review `seo.ai` when choosing crawler access.
 For a deliberate link to the live site on the same origin, use an absolute HTTP(S) href with `rel="external"`.
 Doctor lists that origin as unchecked; this does not exempt relative broken links, images or other assets.
+A static app whose own API runs in a separate server on the same origin (that server serves `dist/` and `/api/…`)
+lists the API's prefixes in `brain.json` `"seo": { "external": ["/api/", "/openapi.json"] }`, so links to them pass
+the build's link check; `fetch('/api/…')` from the browser needs no `csp.connectSrc` entry because it is same-origin.
 
 ## Minimal correct example
 Create views/contact.brain, link it from the navigation, and rebuild:

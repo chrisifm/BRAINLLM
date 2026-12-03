@@ -1518,7 +1518,7 @@ pub fn audit(site: &Site) -> Report {
                         "link `{}` (\"{}\") points to `{path}`, which the build does not produce",
                         a.href, a.text
                     ),
-                    "fix the href, create the view, or add a redirect in redirects.json".into(),
+                    "fix the href, create the view, add a redirect in redirects.json, or list the path in brain.json `seo.external` when another server on this origin answers it (`\"seo\": { \"external\": [\"/api/\"] }`)".into(),
                 );
             } else if let Some(t) = target
                 && !frag.is_empty()

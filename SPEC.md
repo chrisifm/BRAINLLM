@@ -596,6 +596,9 @@ An absolute HTTP(S) `<a rel="external" href="https://example.com/live-only/">` m
 on the same public origin. SEO does not require that navigation destination in this build; router interception and
 predictive prefetch leave it native. Relative links and resource assets keep their checks. Static doctor reports the
 external origin as unchecked, not verified reachable.
+When another server answers paths on the app's own origin (an API, `/openapi.json`, behind the same proxy), list their
+prefixes in `brain.json` `"seo": { "external": ["/api/", "/openapi.json"] }`: links to them, relative or absolute to the
+site URL, are not checked against what the build produces (B1819, B0776); everything else stays checked.
 `brain build` is production: minifies, mangles, obfuscates and removes dead code and `log()`. No flags needed. `--strict` fails the build when a page ships a component fallback or a route is left out of `dist/`.
 It also adds SRI and a strict CSP with the security headers to every page. `"csp": { "frameSrc": ["https://www.youtube-nocookie.com"] }` lists the origins an `<iframe>` may load, and `"scriptSrc"` the exact hosts scripts may load from (B0811 flags a literal one outside them). Pages refuse to be embedded by default (`frame-ancestors 'none'` + `X-Frame-Options: DENY`); `"frameAncestors": ["'self'", "http://localhost:*"]` lists who may embed them (http only for localhost, `<name>.localhost`, or a single-label LAN host; XFO is then omitted, or SAMEORIGIN for `'self'` alone). `brain.json` `"csp": { "connectSrc": ["https://api.example.com"] }` lists the origins pages may call besides the site's own; `[]` allows only the own origin, and omitting it allows any HTTPS origin and warns B0795.
 The static policy hashes every distinct inline script of the site, so per-page data never goes in one: page props travel in a

@@ -9,6 +9,15 @@ Every npm package (`@christianirack/brainllm`, its seven native platform package
 
 ## [Unreleased]
 
+## [0.10.55] - 2026-12-03
+
+### Changed
+
+- A route over `budget.viewKB` now names its largest JS/CSS files, compressed and by source (`comp/chart.brain`,
+  `lib/fmt.jsbrain`, `runtime/…`), in the build error; `brain build --report` prints the same list under each page.
+- B1819 and B0776 suggest `seo.external` when the missing path is answered by another server on the app's origin (an
+  API, `/openapi.json`); B0776 now honors `seo.external` like the build does. SPEC and the seo/static guides document it.
+
 ## [0.10.54] - 2026-12-03
 
 ### Fixed

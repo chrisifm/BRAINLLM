@@ -1451,6 +1451,8 @@ pub(crate) struct BuildReport {
     pub optimizations: Vec<brain_mcp::Json>,
     /// route → [js raw, js min, js gz, css, css gz, html, html gz]
     pub report: Vec<(String, [usize; 8])>,
+    /// route → its largest JS/CSS files, compressed, named by source when known (largest first)
+    pub heaviest: Vec<(String, Vec<(String, usize)>)>,
     /// dist files written by this build / left untouched because their bytes did not change
     pub written: usize,
     pub unchanged: usize,
@@ -1508,7 +1510,7 @@ fn run_build_mode_to(root: &Path, site: Option<String>, env_name: &str, progress
     // the author's intent): no sitemap, no robots Sitemap line, no absolute URL pointing at it
     let placeholder = site.clone().filter(|s| !explicit && env_name != "development" && env::placeholder_origin(s));
     let site = if placeholder.is_some() { None } else { site };
-    let mut rep = BuildReport { static_export, files: vec![], warnings: vec![], ledger: vec![], build_cache:brain_mcp::Json::Null, optimizations:vec![], report: vec![], written: 0, unchanged: 0, signature: String::new(), seo: None, metrics: brain_metrics::Report::default() };
+    let mut rep = BuildReport { static_export, files: vec![], warnings: vec![], ledger: vec![], build_cache:brain_mcp::Json::Null, optimizations:vec![], report: vec![], heaviest: vec![], written: 0, unchanged: 0, signature: String::new(), seo: None, metrics: brain_metrics::Report::default() };
     // the native linter (INTERNALS §20): the same diagnostics as `brain check`; errors stop the build with a summary,
     // warnings are listed with their count (info stays in `brain check`)
     if let Some(p) = progress {
@@ -1548,7 +1550,7 @@ fn run_build_mode_to(root: &Path, site: Option<String>, env_name: &str, progress
     rep.metrics = metrics.finish();
     let (budget_error, budget_warnings) = match budget::enforce(root, &rep.report, &budget::document(env_name, site.is_some())) {
         Ok(near) => (None, near),
-        Err(e) => (Some(e), vec![]),
+        Err(e) => (Some(budget::with_heaviest(&e, &rep.heaviest)), vec![]),
     };
     rep.warnings.extend(budget_warnings.iter().cloned());
     if budget_error.is_none() {
@@ -2033,6 +2035,7 @@ fn bundle_files(root: &Path, dist: &Path, site: Option<&str>, env_name: &str, re
         .iter()
         .map(|r| (r.route.clone(), [r.js_raw, r.js_min, r.js_gz, r.css, r.css_gz, r.html, r.html_gz, r.html_shared]))
         .collect();
+    rep.heaviest = out.report.iter().map(|r| (r.route.clone(), r.heaviest.clone())).collect();
     rep.ledger = out.ledger.iter().map(|page|brain_mcp::Json::parse(&page.to_json())).collect::<Result<Vec<_>,_>>()?;
     rep.build_cache=brain_mcp::Json::parse(&out.build_cache.to_json())?;
     // warn only for removals at verified app-source declarations the author can clean (not runtime tree-shaking,
@@ -2222,6 +2225,9 @@ fn cmd_build(args: &[String]) -> Result<(), BuildError> {
         println!("{:<24} {:>9} {:>9} {:>8} {:>8} {:>8} {:>8}", "page", "js raw", "js min", "js gz", "css", "css gz", "html gz");
         for (route, n) in &rep.report {
             println!("{route:<24} {:>9} {:>9} {:>8} {:>8} {:>8} {:>8}", n[0], n[1], n[2], n[3], n[4], n[6]);
+            if let Some((_, files)) = rep.heaviest.iter().find(|(r, files)| r == route && !files.is_empty()) {
+                println!("  largest: {}", budget::list_heaviest(files));
+            }
         }
     }
     for w in &rep.warnings {

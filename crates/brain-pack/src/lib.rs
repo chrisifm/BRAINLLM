@@ -143,6 +143,28 @@ pub struct ReportRow {
     pub html_gz: usize,
     /// Part of `html_gz` that is not this view's to spend budget on: the credit line and the shared tokens sheet.
     pub html_shared: usize,
+    /// The page's largest JS/CSS files, compressed, named by their source (`comp/chart.brain`, `lib/fmt.jsbrain`,
+    /// `runtime/…`) when known: what to look at first when the page goes over `budget.viewKB`.
+    pub heaviest: Vec<(String, usize)>,
+}
+
+/// How many files `ReportRow::heaviest` keeps.
+const HEAVIEST: usize = 5;
+
+/// The largest JS/CSS files a page downloads, compressed, largest first; each named by its source when known.
+fn heaviest_assets(seen: &HashSet<String>, files: &BTreeMap<String, String>, binary: &BTreeMap<String, Vec<u8>>, sources: &HashMap<String, String>) -> Vec<(String, usize)> {
+    let mut all: Vec<(String, usize)> = seen
+        .iter()
+        .filter(|f| f.as_str() != "sw.js" && (f.ends_with(".css") || f.ends_with(".cssbrain") || ledger::javascript(f.as_str())))
+        .filter_map(|f| {
+            let c = ledger::emitted_text(f, files, binary)?;
+            let z = transfer_size(c.as_bytes(), binary.get(&format!("{f}.gz")).map(Vec::as_slice));
+            Some((sources.get(f).cloned().unwrap_or_else(|| f.clone()), z))
+        })
+        .collect();
+    all.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    all.truncate(HEAVIEST);
+    all
 }
 
 /// Build-step cache in `<app>/.brain/cache/<kind>/` keyed by the input's content hash (INTERNALS §28: the build
@@ -2753,6 +2775,7 @@ fn build_inner_with_options(
                     if f.ends_with(".css") || f.ends_with(".cssbrain") { css_gz += z } else if ledger::javascript(f) { js_gz += z }
                 }
                 (row.js_gz, row.css_gz) = (js_gz, css_gz);
+                row.heaviest = heaviest_assets(seen, &files, &binary, &sources);
                 continue;
             }
             let (mut js_raw, mut js_min, mut js_gz, mut css, mut css_gz) = (0, 0, 0, 0, 0);
@@ -2805,7 +2828,8 @@ fn build_inner_with_options(
                 let code: Vec<String> = seen.iter().filter(|f| f.as_str() != "sw.js" && (f.ends_with(".css") || f.ends_with(".cssbrain") || ledger::javascript(f.as_str()))).cloned().collect();
                 over.push((p.file.clone(), code));
             }
-            rows[i] = Some((ReportRow { route: p.route.clone(), js_raw, js_min, js_gz, css, css_gz, html: p.html.len(), html_gz, html_shared }, entry, seen));
+            let heaviest = heaviest_assets(&seen, &files, &binary, &sources);
+            rows[i] = Some((ReportRow { route: p.route.clone(), js_raw, js_min, js_gz, css, css_gz, html: p.html.len(), html_gz, html_shared, heaviest }, entry, seen));
         }
         if over.is_empty() {
             break;

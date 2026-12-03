@@ -31,6 +31,7 @@ For every indexable landing, article, docs, product or profile page; plan discov
   `date:`/`updated:` frontmatter (→ `dateModified`, B1832); view `lastmod="2026-10-13"` or `lastmod={props.updated}` reaches its prerender sitemap URL.
 - **Depth:** no word count is required (B1808 only points at near-empty pages); internal links in and out (B1812 no links out, B1813 orphan page).
   A link to a page the build does not produce fails `brain build` (B1819).
+  Paths another server answers on this origin (an API, `/openapi.json`) go in `"seo": { "external": ["/api/", "/openapi.json"] }`: links under those prefixes are not checked.
   An absolute HTTP(S) anchor to another site sharing the origin may use `rel="external"`: native navigation, no prefetch. Relative links/assets stay checked; external destinations are not verified.
 ## 3. Declare the page
 ```html

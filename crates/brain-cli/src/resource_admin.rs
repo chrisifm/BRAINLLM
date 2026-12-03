@@ -417,6 +417,7 @@ mod tests {
                 build_cache: brain_mcp::Json::Null,
                 optimizations: vec![],
                 report: vec![],
+                heaviest: vec![],
                 written: 0,
                 unchanged: 0,
                 signature: String::new(),

@@ -2341,6 +2341,8 @@ fn paths_another_server_answers_are_not_checked_as_build_output() {
     let broken: Vec<_> = report.errors().filter(|(_, finding)| finding.code == "B1819").map(|(_, finding)| finding.msg.clone()).collect();
     assert_eq!(broken.len(), 1, "{broken:?}");
     assert!(broken[0].contains("/apis-missing/"), "{broken:?}");
+    // the fix names the setting that declares such paths
+    assert!(report.errors().filter(|(_, f)| f.code == "B1819").all(|(_, f)| f.fix.contains("seo.external")));
     for bad in [r#"{"seo":{"external":["api/"]}}"#, r#"{"seo":{"external":["//cdn.example/"]}}"#, r#"{"seo":{"external":"/api/"}}"#] {
         assert!(Config::from_json(&brain_lex::Json::parse(bad).unwrap()).is_err(), "{bad}");
     }
