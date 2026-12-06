@@ -5,7 +5,7 @@
     "file": "invalid/comp/b0201-document.brain",
     "line": 3,
     "col": 14,
-    "msg": "direct access to `document` from BrainScript",
-    "fix": "create `let el = ref()`, put `bind:ref={el}` on the node and use `el`"
+    "msg": "this `fx` reads `document` as it first runs, before the component's nodes (and, in a layout, the view's) are in the page: a query there finds nothing",
+    "fix": "use `mounted(() => { … })`, which runs once the nodes are in the page, or `let el = ref()` with `bind:ref={el}` on the node"
   }
 ]

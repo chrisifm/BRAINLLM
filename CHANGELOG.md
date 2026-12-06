@@ -9,6 +9,14 @@ Every npm package (`@christianirack/brainllm`, its seven native platform package
 
 ## [Unreleased]
 
+## [0.10.56] - 2026-12-06
+
+### Changed
+
+- B0201 on `document` read as a top-level `fx` first runs now says why it fails: `mount` builds the component, running
+  its effects, before its nodes (and, in a layout, the view's) are in the page, so a query there finds nothing. The fix
+  points to `mounted()`. A `document` read inside a function nested in the `fx` keeps the generic text.
+
 ## [0.10.55] - 2026-12-05
 
 ### Fixed

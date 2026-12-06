@@ -491,7 +491,7 @@ pub fn check(c: &Component, ctx: &Ctx) -> Vec<Diag> {
     let server_ctx = c.kind == FileKind::Module && c.meta.iter().any(|m| m.name == "server");
     let mut api_vars = HashMap::new();
     collect_api_vars(c, ctx, &c.template, &mut api_vars);
-    let mut ck = Checker { c, ctx, diags: Vec::new(), scopes: Scopes::new(scope::top_bindings(c)), fn_depth: 0, server_names, server_ctx, server_fns, api_vars, scoped_stores: HashSet::new(), shared: servershare::shared(c), can_await: c.kind == FileKind::Module || c.file.ends_with(".test.brain"), enclosing_fn: None, outer_fn: None, literal_text: 0, handler_of: None };
+    let mut ck = Checker { c, ctx, diags: Vec::new(), scopes: Scopes::new(scope::top_bindings(c)), fn_depth: 0, server_names, server_ctx, server_fns, api_vars, scoped_stores: HashSet::new(), shared: servershare::shared(c), can_await: c.kind == FileKind::Module || c.file.ends_with(".test.brain"), enclosing_fn: None, outer_fn: None, literal_text: 0, handler_of: None, fx_now: fx_now(&c.script) };
     ck.structure();
     ck.runaway();
     ck.security();
@@ -578,6 +578,9 @@ struct Checker<'a> {
     enclosing_fn: Option<String>,
     /// The outermost function being walked: a handler and every callback inside it.
     outer_fn: Option<Span>,
+    /// Source ranges that run the moment a top-level `fx` first runs, before `mount` puts the component's nodes in
+    /// the page (B0201): each `fx` body without the functions nested in it, which run later.
+    fx_now: Vec<(u32, u32)>,
     /// Inside `<pre>`, `<code>` and the like, where a lone `}` is usually what the author means to show (B0780).
     literal_text: u32,
 }
@@ -656,6 +659,35 @@ const BROWSER_ONLY_GLOBALS: &[&str] = &[
     "scrollX", "scrollY", "innerWidth", "innerHeight", "devicePixelRatio", "IntersectionObserver", "ResizeObserver",
     "ReportingObserver",
 ];
+
+/// B0201: the source ranges a top-level `fx` runs at once (its body minus the functions nested in it). `mount` builds a
+/// component, running its effects, before it appends the nodes to the page, so `document` queries there come back empty.
+fn fx_now(script: &[Stmt]) -> Vec<(u32, u32)> {
+    let mut out = Vec::new();
+    for s in script {
+        let Stmt::Expr { expr, .. } = s else { continue };
+        let Expr::Call { callee, args, .. } = expr.unparen() else { continue };
+        if !matches!(callee.unparen(), Expr::Ident(k) if k.name == "fx") {
+            continue;
+        }
+        let Some(body) = args.first() else { continue };
+        let Expr::Func(f) = body.unparen() else { continue };
+        let own = f.span;
+        let mut nested: Vec<Span> = Vec::new();
+        each_expr(body, &mut |x| if let Expr::Func(g) = x && g.span != own { nested.push(g.span) });
+        nested.sort_by_key(|n| n.start);
+        let mut at = own.start;
+        for n in nested {
+            if n.start < at {
+                continue;
+            }
+            out.push((at, n.start));
+            at = n.end;
+        }
+        out.push((at, own.end));
+    }
+    out
+}
 
 /// Receivers that reach a global as a member: `window.localStorage`, `globalThis.matchMedia(q)`.
 const BROWSER_RECEIVERS: &[&str] = &["window", "globalThis", "self"];
@@ -1400,6 +1432,15 @@ impl<'a> Checker<'a> {
         if name == "document" || name == "window" {
             if worker::is_worker(&self.c.file) {
                 return; // B0127 reports it: there is no DOM at all in a worker.
+            }
+            if name == "document" && self.fx_now.iter().any(|&(a, b)| a <= id.span.start && id.span.end <= b) {
+                self.push(
+                    "B0201",
+                    id.span,
+                    "this `fx` reads `document` as it first runs, before the component's nodes (and, in a layout, the view's) are in the page: a query there finds nothing",
+                    "use `mounted(() => { … })`, which runs once the nodes are in the page, or `let el = ref()` with `bind:ref={el}` on the node",
+                );
+                return;
             }
             self.push("B0201", id.span, format!("direct access to `{name}` from BrainScript"), "create `let el = ref()`, put `bind:ref={el}` on the node and use `el`");
             return;

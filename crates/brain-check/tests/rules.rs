@@ -472,6 +472,19 @@ fn fx_reading_browser_globals_during_ssr() {
 }
 
 #[test]
+fn fx_querying_the_document_before_mount_says_to_use_mounted() {
+    let b0201 = |src: &str| diags(src).into_iter().filter(|d| d.code == "B0201").collect::<Vec<_>>();
+    // A layout's fx runs while mount builds it: neither its nodes nor the view's are in the page yet
+    let d = b0201("<script>\n  fx(() => { for (const v of document.querySelectorAll('video')) v.play() })\n</script>\n<slot />\n");
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert!(d[0].msg.contains("before the component's nodes") && d[0].fix.contains("mounted("), "{d:?}");
+    // A listener nested in the fx runs later, once the page is there: the generic B0201 text
+    let d = b0201("<script>\n  fx(() => { const on = () => document.querySelector('#out'); addEventListener('click', on); return () => removeEventListener('click', on) })\n</script>\n<p id=\"out\">x</p>\n");
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert!(d[0].msg.starts_with("direct access to `document`"), "{d:?}");
+}
+
+#[test]
 fn view_reading_props_without_load() {
     let b0137 = |path: &str, src: &str| {
         let c = brain_parse::parse(src, Path::new(path)).unwrap();
