@@ -786,7 +786,7 @@ export function nativeAuthBridge(raw, refused, serviceKey, report, ownSession, r
       list(options = {}) {
         if (!options || typeof options !== 'object' || Array.isArray(options)) throw nativeInput('Invalid native list options', { options: 'Invalid native list options' })
         const unknown = Object.keys(options).find(key => !LIST_OPTIONS.includes(key))
-        if (unknown !== undefined) throw nativeInput(`Unknown native list option \`${String(unknown).slice(0, 64)}\`; use ${LIST_OPTIONS.join(', ')}`, { options: `Unknown list option ${String(unknown).slice(0, 64)}` })
+        if (unknown !== undefined) throw nativeInput(`Unknown native list option \`${String(unknown).slice(0, 64)}\`; the list options are ${LIST_OPTIONS.join(', ')}`, { options: `Unknown list option ${String(unknown).slice(0, 64)}` })
         const {search, limit, offset, filter, sort, cursor, after, include, aggregate, count, facets, fields} = options
         const pagination = {}
         if (search !== undefined && (typeof search !== 'string' || Buffer.byteLength(search) > 256)) pagination.search = 'Use text of at most 256 bytes'

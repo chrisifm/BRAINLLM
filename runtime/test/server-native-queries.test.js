@@ -62,7 +62,7 @@ test('invalid list options fail before any request',async()=>{
   assert.throws(()=>products.list({include:['../x']}),/include/)
   assert.throws(()=>products.get(id,{search:'x'}),/options/)
   // an unknown option is named, so the log says what to fix
-  assert.throws(()=>products.list({facet:['category']}),/Unknown native list option `facet`; use .*facets/)
+  assert.throws(()=>products.list({facet:['category']}),/Unknown native list option `facet`; the list options are .*facets/)
   assert.equal(seen.length,before)
 })
 test('patch sends only the changed fields and field errors reach the caller as errors',async()=>{
