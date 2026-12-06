@@ -103,7 +103,7 @@ const b64u = b => Buffer.from(b).toString('base64url')
 const tag = s => createHash('sha1').update(s).digest('base64url').slice(0, 22)
 
 // Errors a server function may throw on purpose: { errors: { field: msg } } → 422; { status, message } with 4xx → that
-const LIST_OPTIONS = ['search','limit','offset','filter','sort','cursor','after','include','aggregate','count','fields','owner']
+const LIST_OPTIONS = ['search','limit','offset','filter','sort','cursor','after','include','aggregate','count','facets','fields','owner']
 const FILTER_OPS = ['eq','ne','gt','gte','lt','lte','between','in','exists','prefix','iprefix','has']
 export class HttpError extends Error {
   constructor(status, message, extra) {
@@ -784,8 +784,10 @@ export function nativeAuthBridge(raw, refused, serviceKey, report, ownSession, r
       // the HTTP list contract (docs/backend/filters.md, sorting.md, pagination.md): the backend validates declared
       // filters and sorts and answers 422 {errors}; this only rejects shapes the query string cannot express
       list(options = {}) {
-        if (!options || typeof options !== 'object' || Array.isArray(options) || Object.keys(options).some(key => !LIST_OPTIONS.includes(key))) throw nativeInput('Invalid native list options', { options: 'Invalid native list options' })
-        const {search, limit, offset, filter, sort, cursor, after, include, aggregate, count, fields} = options
+        if (!options || typeof options !== 'object' || Array.isArray(options)) throw nativeInput('Invalid native list options', { options: 'Invalid native list options' })
+        const unknown = Object.keys(options).find(key => !LIST_OPTIONS.includes(key))
+        if (unknown !== undefined) throw nativeInput(`Unknown native list option \`${String(unknown).slice(0, 64)}\`; use ${LIST_OPTIONS.join(', ')}`, { options: `Unknown list option ${String(unknown).slice(0, 64)}` })
+        const {search, limit, offset, filter, sort, cursor, after, include, aggregate, count, facets, fields} = options
         const pagination = {}
         if (search !== undefined && (typeof search !== 'string' || Buffer.byteLength(search) > 256)) pagination.search = 'Use text of at most 256 bytes'
         if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 100)) pagination.limit = 'Use a whole number from 1 to 100'
@@ -831,7 +833,7 @@ export function nativeAuthBridge(raw, refused, serviceKey, report, ownSession, r
           if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{1,2048}$/.test(value)) throw nativeInput('Invalid native list cursor', { cursor: 'Invalid native list cursor' })
           q.set(key, value)
         }
-        for (const [key, value] of [['include', include], ['aggregate', aggregate], ['count', count], ['fields', fields]]) if (value !== undefined) q.set(key, names(value, key))
+        for (const [key, value] of [['include', include], ['aggregate', aggregate], ['count', count], ['facets', facets], ['fields', fields]]) if (value !== undefined) q.set(key, names(value, key))
         if (options.owner !== undefined) {
           if (options.owner !== 'me') throw nativeInput("Invalid native list owner; use 'me'", { owner: "Use me" })
           q.set('owner', 'me')

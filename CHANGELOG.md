@@ -9,7 +9,16 @@ Every npm package (`@christianirack/brainllm`, its seven native platform package
 
 ## [Unreleased]
 
-## [0.10.55] - 2026-12-03
+## [0.10.55] - 2026-12-05
+
+### Fixed
+
+- `ctx.backend.resource(name).list({ facets: [...] })` in a `load` or server function no longer fails with 400: the
+  server client accepts `facets` (array or comma-separated), the same contract as `GET /api/<name>?facets=`.
+- An unknown `list()` option is named in the error (`Unknown native list option \`facet\``), and a `load` refused for
+  it logs that reason instead of only «The request could not complete»; the visitor still reads the fixed text.
+- B2102 no longer flags `playsinline` on `<video>`: iOS Safari needs it for inline and muted autoplay video, and a
+  browser without it plays inline anyway.
 
 ### Changed
 

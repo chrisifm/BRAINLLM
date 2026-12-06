@@ -34,6 +34,7 @@ await ctx.backend.resource('products').list({
   include: ['shop'],
   aggregate: ['by_category'],
   count: ['reviews'],
+  facets: ['category'],                      // facets=category
 })
 ```
 
@@ -45,9 +46,9 @@ await ctx.backend.resource('products').list({
 | `cursor` (or `after`) | the previous page's `next_cursor`, with the same `sort` and filters |
 | `search` | full-text search, up to 256 bytes |
 | `fields` | array or comma-separated names; narrows `data` ([filters.md](filters.md#choose-the-fields)) |
-| `include`, `aggregate`, `count` | names declared in `query.jsbrain`; `include` accepts dotted paths ([relations.md](relations.md#nested-levels)) |
+| `include`, `aggregate`, `count`, `facets` | names declared in `query.jsbrain` (array or comma-separated); `include` accepts dotted paths ([relations.md](relations.md#nested-levels)), `facets` adds value counts ([facets.md](facets.md)) |
 
-Only shapes the query string cannot express are rejected locally (400): unknown options, a malformed field name, an
+Only shapes the query string cannot express are rejected locally (400): unknown options (the error names the option), a malformed field name, an
 unknown operator, a nested value, a comma inside an `in` item. Everything else is decided by the backend: an
 undeclared filter or sort answers 422 and the call rejects with `error.status === 422` and `error.errors`, the same
 field messages the HTTP API returns. A server function that lets it propagate answers the form with those errors.

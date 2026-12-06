@@ -364,7 +364,8 @@ impl Facts {
 }
 /// HTML attributes that only hint (priority, lazy loading, decoding, virtual keyboard): ignoring them changes nothing a
 /// user depends on, so they are never reported as outside the browser target.
-const HINTS: &[&str] = &["fetchpriority", "loading", "decoding", "enterkeyhint", "inputmode", "autocapitalize"];
+// `playsinline`: iOS Safari needs it for inline (and muted autoplay) video; a browser without the attribute plays inline anyway.
+const HINTS: &[&str] = &["fetchpriority", "loading", "decoding", "enterkeyhint", "inputmode", "autocapitalize", "playsinline"];
 struct Analyzer<'a> {
     c: &'a Component,
     target: Target,
@@ -712,6 +713,11 @@ mod tests {
                 ..Ctx::default()
             },
         )
+    }
+    #[test]
+    fn playsinline_on_video_is_a_hint_not_a_target_gap() {
+        let ds = check_source("<video src=\"/clip.mp4\" autoplay muted loop playsinline></video>", "baseline-widely");
+        assert!(!ds.iter().any(|d| d.code == "B2102" && d.msg.contains("playsinline")), "{ds:?}");
     }
     #[test]
     fn unsupported_global_has_precise_location() {

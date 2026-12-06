@@ -65,7 +65,9 @@ function keyBackend(env, keyName, kind, observe) {
     const idPath = id => { if (typeof id !== 'string' || !UUID.test(id)) throw fail(404, 'No record has this id; record ids are UUIDs'); return '/api/' + name + '/' + id }
     return Object.freeze({
       list(options = {}) {
-        if (!options || typeof options !== 'object' || Array.isArray(options) || Object.keys(options).some(k => !LIST_OPTIONS.includes(k))) throw invalid('Invalid native list options', { options: 'Invalid native list options' })
+        if (!options || typeof options !== 'object' || Array.isArray(options)) throw invalid('Invalid native list options', { options: 'Invalid native list options' })
+        const unknown = Object.keys(options).find(k => !LIST_OPTIONS.includes(k))
+        if (unknown !== undefined) throw invalid(`Unknown native list option \`${String(unknown).slice(0, 64)}\`; use ${LIST_OPTIONS.join(', ')}`, { options: `Unknown list option ${String(unknown).slice(0, 64)}` })
         const { search, limit, offset, filter, sort, cursor, after, include, aggregate, count, facets, fields } = options
         const pagination = {}
         if (search !== undefined && (typeof search !== 'string' || Buffer.byteLength(search) > 256)) pagination.search = 'Use text of at most 256 bytes'

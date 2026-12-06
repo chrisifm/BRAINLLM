@@ -39,6 +39,11 @@ test('list forwards declared filters, sort, cursor, include and aggregates with 
   assert.deepEqual([...url.searchParams],[['category[in]','tools,garden'],['price[between]','10.00,25.00'],['stock[gt]','0'],['title','Mug'],['shop.country','MX'],['released_on[exists]','true'],['limit','2'],['sort','-price,title'],['include','shop'],['aggregate','by_category'],['count','reviews']])
   await products.list({sort:'price',after:'7b22',limit:2})
   assert.deepEqual([...new URL(seen.at(-1).path,'http://x').searchParams],[['limit','2'],['sort','price'],['after','7b22']])
+  // facets: the same contract as GET /api/<name>?facets=a,b (docs/backend/facets.md)
+  await products.list({limit:6,facets:['category','tags']})
+  assert.deepEqual([...new URL(seen.at(-1).path,'http://x').searchParams],[['limit','6'],['facets','category,tags']])
+  await products.list({facets:'category'})
+  assert.deepEqual([...new URL(seen.at(-1).path,'http://x').searchParams],[['facets','category']])
   await products.list()
   assert.equal(seen.at(-1).path,'/api/products')
   await products.get(id,{include:['shop']})
@@ -56,6 +61,8 @@ test('invalid list options fail before any request',async()=>{
   assert.throws(()=>products.list({cursor:'x'.repeat(2049)}),/cursor/)
   assert.throws(()=>products.list({include:['../x']}),/include/)
   assert.throws(()=>products.get(id,{search:'x'}),/options/)
+  // an unknown option is named, so the log says what to fix
+  assert.throws(()=>products.list({facet:['category']}),/Unknown native list option `facet`; use .*facets/)
   assert.equal(seen.length,before)
 })
 test('patch sends only the changed fields and field errors reach the caller as errors',async()=>{
