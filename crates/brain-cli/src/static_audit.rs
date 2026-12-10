@@ -191,7 +191,7 @@ fn issue(file: &str, url: &str, message: &str) -> Json {
     // Diagnostic output never repeats a resolved PUBLIC_SITE_URL value. The emitted file and path identify the source.
     let reference = Url::parse(url).ok().filter(|u| matches!(u.scheme(), "http" | "https")).map(|u| format!("{}{}", u.path(), u.fragment().map(|f| format!("#{f}")).unwrap_or_default()));
     let url = reference.as_deref().unwrap_or(url);
-    Json::obj([("file", Json::str(file)), ("reference", Json::str(url)), ("message", Json::str(message)), ("fix", Json::str("correct the source reference or emit the missing resource, rebuild, and rerun brain doctor"))])
+    Json::obj([("file", Json::str(file)), ("reference", Json::str(url)), ("message", Json::str(message)), ("fix", Json::str("correct the source reference or emit the missing resource, rebuild, and rerun brain doctor; a file written after the build (a post-build step, another server on the same origin) goes in seo.external in brain.json"))])
 }
 fn reference(file: &str, base: &Url, url: String) -> Reference { Reference { file: file.into(), base: base.clone(), url, fragment: false, integrity: None, external: false } }
 fn collect(root: &Path, at: &Path, files: &mut BTreeMap<String, u64>, depth: usize) -> Result<(), String> {

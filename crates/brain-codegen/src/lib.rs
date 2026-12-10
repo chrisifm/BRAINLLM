@@ -963,6 +963,16 @@ fn calls(code: &str, name: &str) -> bool {
     })
 }
 
+/// `name(` as a free call: not a member (`x.name(`), not a longer identifier, and not `name.field`.
+fn calls_fn(code: &str, name: &str) -> bool {
+    let w = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    code.match_indices(name).any(|(i, _)| {
+        let before = &code[..i];
+        let member = before.ends_with('.') && !before.ends_with("...");
+        !member && !before.chars().next_back().is_some_and(w) && code[i + name.len()..].starts_with('(')
+    })
+}
+
 /// A top-level `function f` or `const f = (…) => …`.
 fn as_fn(s: &Stmt) -> bool {
     matches!(s, Stmt::Func(_)) || matches!(s, Stmt::Var(v) if v.decls.len() == 1 && matches!(v.decls[0].init.as_ref().map(Expr::unparen), Some(Expr::Func(_))))
@@ -1098,7 +1108,10 @@ fn generate_server(g: &mut Gen, c: &Component, opts: &Options) -> (String, Vec<S
     let content = if content.is_empty() { String::new() } else { format!("import {{ {} }} from \"brain:content\";\n", content.join(", ")) };
     // §37: `t()`/`locale()`/`fmt` left in server code (`<meta seo title={t('…')}>`, `load`) read the request's locale.
     let dir = opts.runtime.rsplit_once('/').map(|(d, _)| d).unwrap_or(".");
-    let i18n: Vec<&str> = ["t", "locale", "fmt"].into_iter().filter(|n| !declared.contains(*n) && calls(&body, n)).collect();
+    // `t` and `locale` are functions: only `t(` reads the locale. `t.id` is a field of some other `t` (an `{#each}`
+    // alias, `rows.map(t => t.id)`); counting it imported i18n and turned a build-time content load into a
+    // request-time one. `fmt` is an object (`fmt.date(…)`), so its member reads count.
+    let i18n: Vec<&str> = ["t", "locale", "fmt"].into_iter().filter(|n| !declared.contains(*n) && if *n == "fmt" { calls(&body, n) } else { calls_fn(&body, n) }).collect();
     let i18n = if i18n.is_empty() { String::new() } else { format!("import {{ {} }} from {};\n", i18n.join(", "), js_str(&format!("{dir}/brain-i18n.js"))) };
     let pure = auto_imports(&body,&declared,&BTreeSet::new(),opts,false,&author_names(c),true);
     (format!("{}{}{content}{i18n}{pure}{imports}{body}", budget_import(g, opts), static_form_import(g, opts)), fns)

@@ -60,11 +60,17 @@ pub struct Entry {
     pub fallback: bool,
     /// URL prefix of the locale (`""` for the default, `/es` otherwise).
     pub prefix: String,
+    /// Its own address without the locale prefix: `permalink:` in the frontmatter, else the collection's pattern in
+    /// brain.json `content.permalinks`; `None` → `/<collection>/<slug>`.
+    pub path: Option<String>,
 }
 
 impl Entry {
     pub fn route(&self) -> String {
-        format!("{}/{}/{}", self.prefix, self.collection, self.slug)
+        match &self.path {
+            Some(p) => format!("{}{p}", self.prefix),
+            None => format!("{}/{}/{}", self.prefix, self.collection, self.slug),
+        }
     }
     /// `description`, else the first paragraph cut at 160 characters.
     pub fn summary(&self) -> String {
@@ -354,6 +360,7 @@ pub fn parse_entry_at(
         "author",
         "draft",
         "slug",
+        "permalink",
     ];
     let words = r.text.split_whitespace().count();
     let entry = Entry {
@@ -381,7 +388,20 @@ pub fn parse_entry_at(
         locale: None,
         fallback: false,
         prefix: String::new(),
+        path: None,
     };
+    let mut entry = entry;
+    if let Some(link) = text("permalink") {
+        match valid_permalink(&link) {
+            Some(path) => entry.path = Some(path),
+            None => p(
+                "B1823",
+                field_line(src, "permalink"),
+                format!("permalink `{link}` is not a site path"),
+                "write it as `/section/page`: starts with `/`, lowercase words joined by `-`, no `.`, `..`, query or `#`".into(),
+            ),
+        }
+    }
     if entry.description.is_none() {
         p(
             "B1823",
@@ -391,6 +411,47 @@ pub fn parse_entry_at(
         );
     }
     (Some(entry), probs)
+}
+
+/// `/a/b-c` → `Some("/a/b-c")`: every segment a lowercase slug, no trailing slash.
+fn valid_permalink(link: &str) -> Option<String> {
+    let path = link.trim().trim_end_matches('/');
+    let segs: Vec<&str> = path.strip_prefix('/')?.split('/').collect();
+    segs.iter().all(|s| !s.is_empty() && *s == markdown::slug(s)).then(|| path.to_string())
+}
+
+/// `content.permalinks` of brain.json: collection → pattern (`{"posts": "/:category/:slug"}`).
+fn permalink_patterns(root: &Path) -> std::collections::HashMap<String, String> {
+    let Ok(src) = std::fs::read_to_string(root.join("brain.json")) else { return Default::default() };
+    let Ok(j) = Json::parse(&src) else { return Default::default() };
+    let Some(Json::Obj(m)) = j.get("content").and_then(|c| c.get("permalinks")).cloned() else { return Default::default() };
+    m.into_iter().filter_map(|(k, v)| v.as_str().map(|v| (k, v.to_string()))).collect()
+}
+
+/// Fills a pattern from the entry: `:slug`, `:collection`, `:year`/`:month`/`:day` of `date`, or any frontmatter
+/// field (its text as a slug). `Err(token)` names the first token the entry cannot fill.
+fn expand_permalink(pattern: &str, e: &Entry) -> Result<String, String> {
+    let date = e.date.as_deref().unwrap_or("");
+    let mut out = Vec::new();
+    for seg in pattern.trim_matches('/').split('/') {
+        let Some(key) = seg.strip_prefix(':') else { out.push(seg.to_string()); continue };
+        let v = match key {
+            "slug" => Some(e.slug.clone()),
+            "collection" => Some(e.collection.clone()),
+            "year" => date.get(0..4).map(str::to_string),
+            "month" => date.get(5..7).map(str::to_string),
+            "day" => date.get(8..10).map(str::to_string),
+            _ => e.fields.iter().find(|(k, _)| k == key).and_then(|(_, v)| match v {
+                Value::Str(s) => Some(markdown::slug(s)),
+                _ => None,
+            }),
+        };
+        match v.filter(|v| !v.is_empty()) {
+            Some(v) => out.push(v),
+            None => return Err(seg.to_string()),
+        }
+    }
+    Ok(format!("/{}", out.join("/")))
 }
 
 /// Width and height of an image served from `public/`; a remote address or an unreadable file has no known size.
@@ -414,6 +475,7 @@ fn read_dir_entries(
     drafts: bool,
     probs: &mut Vec<Problem>,
 ) -> Vec<Entry> {
+    let pattern = permalink_patterns(root).remove(col);
     let rel = match sub {
         Some(l) => format!("content/{col}/{l}"),
         None => format!("content/{col}"),
@@ -435,6 +497,19 @@ fn read_dir_entries(
         probs.extend(p);
         if let Some(mut e) = e {
             e.locale = sub.map(str::to_string);
+            if let (None, Some(pat)) = (&e.path, &pattern) {
+                match expand_permalink(pat, &e).ok().and_then(|p| valid_permalink(&p)) {
+                    Some(path) => e.path = Some(path),
+                    None => probs.push(Problem {
+                        code: "B1823",
+                        error: true,
+                        file: e.file.clone(),
+                        line: 1,
+                        msg: format!("brain.json content.permalinks.{col} is `{pat}`, which this entry cannot fill"),
+                        fix: format!("give the entry every field the pattern names (`{}`), or set `permalink:` in its frontmatter", expand_permalink(pat, &e).err().unwrap_or_else(|| pat.clone())),
+                    }),
+                }
+            }
             e.html = markdown::optimize_images(&e.html, &|src| public_image_size(root, src));
             if let Some(other) = entries.iter().find(|o| o.slug == e.slug) {
                 probs.push(Problem {
@@ -892,6 +967,30 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn permalinks_from_brain_json_or_frontmatter_set_the_entry_url() {
+        let root = std::env::temp_dir().join(format!("brain-permalinks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("content/stories")).unwrap();
+        std::fs::write(root.join("brain.json"), r#"{"content":{"permalinks":{"stories":"/:category/:slug"}}}"#).unwrap();
+        let md = |extra: &str| format!("---\ntitle: T\ndescription: A short story about one day.\ndate: 2026-01-02\n{extra}---\nText.\n");
+        std::fs::write(root.join("content/stories/first-day.md"), md("category: Night Shift\n")).unwrap();
+        std::fs::write(root.join("content/stories/own-path.md"), md("permalink: /special/own-path\n")).unwrap();
+        std::fs::write(root.join("content/stories/no-category.md"), md("")).unwrap();
+        let (cols, probs) = load(&root, false);
+        let url = |slug: &str| cols[0].entries.iter().find(|e| e.slug == slug).unwrap().route();
+        assert_eq!(url("first-day"), "/night-shift/first-day");
+        assert_eq!(url("own-path"), "/special/own-path", "the frontmatter wins over the pattern");
+        assert_eq!(url("no-category"), "/stories/no-category", "an entry the pattern cannot fill keeps the default");
+        assert!(probs.iter().any(|p| p.error && p.file.ends_with("no-category.md") && p.fix.contains(":category")), "{probs:?}");
+        let j = to_json(&cols, 10).stringify();
+        assert!(j.contains("\"url\":\"/night-shift/first-day\""), "entry.url follows the permalink: {j}");
+        assert_eq!(expand_permalink("/:year/:month/:slug", &cols[0].entries[0]).unwrap(), "/2026/01/".to_string() + &cols[0].entries[0].slug);
+        assert_eq!(valid_permalink("/a/../b"), None);
+        assert_eq!(valid_permalink("/Upper"), None);
+        std::fs::remove_dir_all(&root).ok();
+    }
 
     const POST: &str = "---\ntitle: \"Offline: first\"\ndescription: Why the planner works without network.\ndate: 2026-10-01\ntags: [sync, Offline]\nauthor: Ada\nseries: basics\n---\n# Offline first\n\nThe planner keeps working. ![Cover](/c.png)\n";
 

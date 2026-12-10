@@ -186,6 +186,9 @@ Collections: `brain add collection blog` turns `content/blog/*.md` (frontmatter 
 author? draft?`) into pages, tag pages, `/blog/rss.xml` and `/blog/atom.xml`. In `load()`/`paths()`, with no import:
 `entries('blog')` `entry('blog', slug)` `tags('blog')` `tagged('blog', tag)` `pages('blog')` `page('blog', n)`; an entry has
 `slug url title description date tags html`. Never on the client (B0705).
+An entry lives at `/blog/<slug>` unless it says otherwise: brain.json `"content": { "permalinks": { "blog": "/:category/:slug" } }`
+(`:slug :collection :year :month :day` or any frontmatter field) or `permalink: /path` in one entry's frontmatter. `url`, feeds,
+llms.txt and the sitemap follow it; a view on that route (`views/[category]/[slug].brain` with `paths()`) renders the pages.
 **Portable static export:** `brain new my-site --static` creates a site with brain.json `"output":"static"`.
 `brain build --static` enforces the same policy for any project; normal build, doctor and MCP honor the saved policy.
 It emits ordinary HTML, CSS, JavaScript and SEO files into dist/ for an HTTP static host: index.html at the root,

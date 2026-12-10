@@ -122,6 +122,8 @@ control their generated files and matching links. Set the real public origin for
 For a deliberate link to the live site on the same origin, use an absolute HTTP(S) href with `rel="external"`.
 Doctor lists that origin as unchecked; this does not exempt relative broken links, images or other assets.
 Own API in a separate server on the same origin (it serves `dist/` and `/api/…`): list its prefixes in `"seo": { "external": ["/api/", "/openapi.json"] }` so links to them pass the link check; same-origin `fetch('/api/…')` needs no `csp.connectSrc`.
+The same list covers files a post-build step writes into dist/ (`/openapi.json`, a generated feed): `seo.external`
+is every path served outside the build, and both the SEO link check and doctor's staticArtifact accept links to it.
 
 ## Minimal correct example
 Create views/contact.brain, link it from the navigation, and rebuild:

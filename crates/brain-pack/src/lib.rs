@@ -2583,6 +2583,9 @@ fn build_inner_with_options(
             continue;
         }
         if path.ends_with(".xml") { *source=brain_lex::branding::xml(source); }
+        // an ownership key file (IndexNow `<key>.txt` holds only its own name) must stay byte-exact, or the engine
+        // answers 403
+        else if path.ends_with(".txt") && ownership_key_file(path, source) {}
         else if path.ends_with(".md") || (path.ends_with(".txt") && !source.contains(brain_lex::branding::HOME)) {
             source.push_str(&format!("\n{}\n",if path.ends_with(".md") || path.ends_with("llms.txt") || path.ends_with("llms-full.txt") {brain_lex::branding::HTML}else{brain_lex::branding::HASH}));
         } else if path.ends_with(".html") && !source.contains(brain_lex::branding::HTML) {
@@ -3083,6 +3086,12 @@ fn content_only_load(server_js: &str) -> bool {
         .any(|k| server_js.contains(k))
 }
 
+/// A root `<key>.txt` whose whole content is `<key>`: the verification file of IndexNow and similar ownership checks.
+fn ownership_key_file(path: &str, source: &str) -> bool {
+    let name = path.strip_suffix(".txt").unwrap_or(path);
+    !name.contains('/') && !name.is_empty() && source.trim() == name
+}
+
 /// `<meta NAME="value">` of a view source (`<meta cache="60">`, #235).
 fn meta_attr(src: &str, name: &str) -> Option<String> {
     let mut from = 0;
@@ -3493,6 +3502,13 @@ mod tests {
         let css=format!("@media (width>1px){{{child}}}@media (width>2px){{{child}}}");
         assert_eq!(dedupe_scopes(&css),css,"identical scopes under different conditions are not duplicates");
         assert_eq!(dedupe_scopes("a{b:c}"), "a{b:c}");
+    }
+
+    #[test]
+    fn ownership_key_files_are_left_byte_exact() {
+        assert!(ownership_key_file("a1b2c3d4e5f6.txt", "a1b2c3d4e5f6"));
+        assert!(!ownership_key_file("robots.txt", "User-agent: *"));
+        assert!(!ownership_key_file("docs/a1b2.txt", "a1b2"), "only the site root holds a key file");
     }
 
     #[test]

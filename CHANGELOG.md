@@ -9,6 +9,24 @@ Every npm package (`@christianirack/brainllm`, its seven native platform package
 
 ## [Unreleased]
 
+## [0.10.58] - 2026-12-10
+
+### Added
+
+- Collection permalinks: brain.json `"content": { "permalinks": { "blog": "/:category/:slug" } }` (`:slug`,
+  `:collection`, `:year`, `:month`, `:day` or any frontmatter field) or `permalink: /path` in one entry. `entry.url`,
+  RSS, Atom, llms.txt and the sitemap use that address; an entry the pattern cannot fill is reported (B1823) and keeps
+  `/<collection>/<slug>`.
+
+### Fixed
+
+- A value named `t` (an `{#each … as t}` alias, `rows.map(t => t.id)`) no longer imports i18n into a view's server
+  module: a build-time content `load` stayed request-time and `--static` failed with «request-time load() requires a
+  server». Only a call `t(…)` reads the locale.
+- The IndexNow key file (`<key>.txt`) is written with only the key: the build's attribution line made IndexNow answer 403.
+- doctor's staticArtifact failure names `seo.external` for files written after the build, and `brain guide static`
+  documents it for post-build files, not only for an API.
+
 ### Changed
 
 - `SPEC.md` lists what `sanitize()` keeps (`<img>` and `<figure>` included); `brain guide views` explains the nav
