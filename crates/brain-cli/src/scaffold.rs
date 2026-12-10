@@ -419,9 +419,11 @@ fn add_template(root: &Path, kind: &str, name: &str, props: &str, blank: bool) -
     if kind != "view" || route.as_deref().is_some_and(|r| !r.contains(':') && r != "*") {
         write_test(root, &path)?;
     }
-    // static routes go into the main nav (dynamic ones are reached from a list; the 404 from anywhere)
-    if let Some(r) = route.filter(|r| !r.contains(':') && r != "*" && r != "/") {
-        let label = r.rsplit('/').next().filter(|x| !x.is_empty()).map(crate::names::pascal).unwrap_or_else(|| comp.clone());
+    // static routes go into the main nav (dynamic ones are reached from a list; the 404 from anywhere); a view behind a
+    // guard is noindex (B0505), cannot be an orphan for search, and stays out of the public menu (account, admin)
+    let guarded = kind == "view" && Path::new(&rel).ancestors().skip(1).any(|d| root.join(d).join("_guard.jsbrain").is_file());
+    if let Some(r) = route.filter(|r| !r.contains(':') && r != "*" && r != "/" && !guarded) {
+        let label = r.rsplit('/').next().filter(|x| !x.is_empty()).map(nav_label).unwrap_or_else(|| comp.clone());
         link_in_nav(root, &r, &label);
     }
     Ok(path)
@@ -757,6 +759,13 @@ fn add_lib(root: &Path, name: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// The nav text of a route segment, as a reader sees it: `send-story` → `Send story`, `faq` → `Faq`.
+fn nav_label(seg: &str) -> String {
+    let words = seg.split(['-', '_']).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
+    let mut c = words.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
 /// A new view is linked from the main nav (before `</nav>`) of `views/_layout.brain`, or of `app.brain` in an app that
 /// keeps it there, so it is never born orphaned (SEO B1813).
 fn link_in_nav(root: &Path, href: &str, label: &str) {
@@ -1083,6 +1092,19 @@ mod tests {
             assert!(add_with_options(&app, kind, "rejected", &AddOptions { blank: true, ..Default::default() }).is_err(), "{kind}");
         }
         assert!(!app.join("views/rejected.brain").exists() && !app.join("channels/rejected.jsbrain").exists());
+        fs::remove_dir_all(app).unwrap();
+    }
+
+    #[test]
+    fn added_views_get_readable_nav_labels_and_guarded_ones_stay_out() {
+        let app = tmp("nav-labels");
+        new_app(&app).unwrap();
+        add(&app, "view", "send-story", "").unwrap();
+        add(&app, "view", "account/story-admin", "").unwrap(); // views/account/ has the starter's _guard.jsbrain
+        let nav = fs::read_to_string(app.join("views/_layout.brain")).unwrap();
+        assert!(nav.contains("<a href=\"/send-story\">Send story</a>"), "{nav}");
+        assert!(!nav.contains("/account/story-admin"), "a guarded (noindex) view stays out of the public nav: {nav}");
+        assert_eq!(nav_label("faq"), "Faq");
         fs::remove_dir_all(app).unwrap();
     }
 

@@ -30,6 +30,15 @@ test('html(): uses native setHTML when the element has it, reactive to changes',
   assert.deepEqual(calls, ['<b>1</b>', '<b>2</b>'])
 })
 
+test('html(): native setHTML gets the fallback allowlist, so same-origin images with alt survive', () => {
+  const el = doc.createElement('div'), opts = []
+  el.setHTML = (s, o) => opts.push(o)
+  html(el, () => sanitize('<figure><img src="/x.webp" alt="a"></figure>'))
+  const cfg = opts[0] && opts[0].sanitizer
+  assert.ok(cfg && cfg.elements.includes('img') && cfg.elements.includes('figure'), 'the native default config drops <img>')
+  assert.ok(cfg.attributes.includes('src') && cfg.attributes.includes('alt') && !cfg.elements.includes('script'))
+})
+
 test('html(): without sanitize() the value is inserted as text, never parsed', () => {
   const el = doc.createElement('div')
   html(el, () => '<img src=x onerror=alert(1)>')

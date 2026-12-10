@@ -9,6 +9,19 @@ Every npm package (`@christianirack/brainllm`, its seven native platform package
 
 ## [Unreleased]
 
+## [0.10.57] - 2026-12-10
+
+### Fixed
+
+- `{@html sanitize(x)}` keeps `<img src alt width height>` in browsers with the native Sanitizer API: `setHTML()` now
+  gets the same allowlist as the fallback sanitizer, whose default config dropped every image (a `<figure>` came out
+  empty). `src` still accepts only http(s) or relative URLs.
+- `views/404.brain` with a `load` that only reads `brain:content` builds with `--static`: it runs once in the build and
+  `dist/404.html` lists that content, instead of failing with «dynamic route `*` needs paths()» while `brain check`
+  passed.
+- `brain add view` links the new page in the nav with a readable label (`send-story` → «Send story», not
+  «SendStory»), and a view behind a `_guard.jsbrain` (noindex: account, admin) no longer goes into the public nav.
+
 ## [0.10.56] - 2026-12-06
 
 ### Changed

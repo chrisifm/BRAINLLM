@@ -1668,8 +1668,9 @@ fn build_inner_with_options(
         }
         // the not-found view (`*`) without load is a static page, dist/404.html (static hosts and server.mjs use it)
         // a `load` that only reads `brain:content` runs at build time, as with paths() (#273): the collection index is a
-        // static page (sitemap, llms.txt, .md) and needs no server; it is rebuilt with the content
-        if !routes::is_dynamic(route) && route != "*" && needs_server.contains(view) && content_load.contains(view) && input.shim.is_some() && server_of.contains_key(view) {
+        // static page (sitemap, llms.txt, .md) and needs no server; it is rebuilt with the content. The 404 too: its
+        // content-only load runs once in the build (`views/404.brain` listing recent entries in a static site)
+        if !routes::is_dynamic(route) && needs_server.contains(view) && content_load.contains(view) && input.shim.is_some() && server_of.contains_key(view) {
             pages_of.push((route.clone(), view.clone(), "{}".into(), true, false));
             continue;
         }

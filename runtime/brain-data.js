@@ -15,6 +15,9 @@ const TAGS = new Set('a abbr b blockquote br caption code col colgroup dd div dl
 const DROP = new Set('script style template iframe object embed noscript svg math link meta base frame frameset form input button select textarea'.split(' '))
 const ATTRS = new Set('href src alt title width height colspan rowspan lang dir cite datetime start reversed'.split(' '))
 const URL_ATTR = new Set(['href', 'src', 'cite'])
+// The native Sanitizer's default config has no <img> (it drops `<img src="/x.webp" alt>` from a figure), so both paths
+// share this allowlist; setHTML() still strips javascript: URLs and event handlers on its own.
+let NATIVE
 const okUrl = v => !/^\s*[a-z][a-z0-9+.-]*:/i.test(v) || /^\s*(https?|mailto|tel):/i.test(v)
 
 export function clean(h) {
@@ -53,7 +56,7 @@ export function html(el, f) {
   fx(() => {
     const v = f()
     if (!v || typeof v !== 'object' || !(SAFE in v)) return void (el.textContent = v == null ? '' : String(v))
-    if (el.setHTML) el.setHTML(v[SAFE])
+    if (el.setHTML) el.setHTML(v[SAFE], { sanitizer: NATIVE || (NATIVE = { elements: [...TAGS], attributes: [...ATTRS] }) })
     else el.replaceChildren(clean(v[SAFE]))
   })
 }
