@@ -285,12 +285,21 @@ export function router(o = {}) {
   }
   // After a swap, for assistive technology (§19): focus moves to the URL's target, else the page's h1, else the region,
   // unless the new page already holds focus; #brain-announce (polite, created at start) reads the new title.
+  const ringed = el => { try { return el.matches(':focus-visible') } catch { return false } } // old engines, test DOMs
   const place = (u, lost) => {
     const m = document.querySelector(region), a = document.activeElement
     if (!m || (a && a !== document.body && a !== m && (lost || m.contains(a)))) return
     const id = new URL(u, location.href).hash.slice(1), h = (id && document.getElementById(id)) || m.querySelector('h1') || m
-    h.hasAttribute('tabindex') || h.setAttribute('tabindex', '-1')
-    h.focus({ preventScroll: true })
+    const own = !h.hasAttribute('tabindex')
+    own && h.setAttribute('tabindex', '-1')
+    // a heading or region focused for screen readers is not a control: no focus ring on it (themes draw one on
+    // :focus-visible, and browsers may count a scripted focus after keyboard use as visible). Controls keep theirs.
+    h.focus({ preventScroll: true, focusVisible: false })
+    if (own && ringed(h)) {
+      const o = h.style.outline
+      h.style.outline = 'none'
+      h.addEventListener('blur', () => { h.style.outline = o }, { once: true })
+    }
   }
   const say = t => {
     let a = document.getElementById('brain-announce')

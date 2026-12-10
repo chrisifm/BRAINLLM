@@ -1543,6 +1543,33 @@ test('Navigation API: focus stays ours, lands on the new h1 and the title is ann
   delete globalThis.navigation
 })
 
+test('the h1 focused after a navigation shows no focus ring; the ring comes back when it loses focus', async () => {
+  const go = viaNavigation()
+  const { m } = page()
+  m.id = 'brain-view'
+  pages['/ring'] = '<div id="brain-view"><h1>Ring</h1></div>'
+  const proto = Object.getPrototypeOf(m), focus = proto.focus, matches = proto.matches, seen = []
+  proto.focus = function (o) { seen.push(o); return focus.call(this, o) }
+  proto.matches = function (sel) { return sel === ':focus-visible' } // a browser that ignores focusVisible
+  try {
+    const r = router({ parse, region: '#brain-view', hard: u => assert.fail('hard ' + u) })
+    await go('http://x.test/ring')
+    const h = doc.activeElement
+    assert.equal(h.textContent, 'Ring')
+    assert.equal(seen.at(-1).focusVisible, false)
+    assert.equal(h.style.outline, 'none')
+    h.dispatchEvent(new Event('blur'))
+    assert.notEqual(h.style.outline, 'none')
+    r.stop()
+  } finally {
+    proto.focus = focus
+    if (matches) proto.matches = matches
+    else delete proto.matches
+    delete pages['/ring']
+    delete globalThis.navigation
+  }
+})
+
 test('without an h1 focus lands on the region, and a URL fragment target wins over the h1', async () => {
   const go = viaNavigation()
   const { m } = page()

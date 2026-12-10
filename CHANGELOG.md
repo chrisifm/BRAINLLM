@@ -23,6 +23,9 @@ Every npm package (`@christianirack/brainllm`, its seven native platform package
 - A value named `t` (an `{#each … as t}` alias, `rows.map(t => t.id)`) no longer imports i18n into a view's server
   module: a build-time content `load` stayed request-time and `--static` failed with «request-time load() requires a
   server». Only a call `t(…)` reads the locale.
+- The `<h1>` (or region) the router focuses after a client navigation no longer shows the theme's focus ring: it is
+  focused with `focusVisible: false`, and where a browser still draws the ring it is hidden until that focus leaves.
+  Buttons, links and fields keep their ring.
 - The IndexNow key file (`<key>.txt`) is written with only the key: the build's attribution line made IndexNow answer 403.
 - doctor's staticArtifact failure names `seo.external` for files written after the build, and `brain guide static`
   documents it for post-build files, not only for an API.
