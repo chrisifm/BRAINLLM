@@ -9,6 +9,11 @@ Every npm package (`@christianirack/brainllm`, its seven native platform package
 
 ## [Unreleased]
 
+### Changed
+
+- `SPEC.md` lists what `sanitize()` keeps (`<img>` and `<figure>` included); `brain guide views` explains the nav
+  links `brain add view` writes; `brain guide static` names a content-listing `views/404.brain` as supported.
+
 ## [0.10.57] - 2026-12-10
 
 ### Fixed

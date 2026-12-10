@@ -35,7 +35,8 @@ indexes. BRAINLLM, Rust and Node are build tools; they do not need to be install
   still require the corresponding host configuration. Inspect the generated policy before deployment.
 
 ## Data and routes
-A literal page may use a build-time content-collection load. A dynamic route must export paths() to enumerate
+A literal page may use a build-time content-collection load, `views/404.brain` included (a not-found page that
+lists recent entries is built once into 404.html). A dynamic route must export paths() to enumerate
 its URLs; load(ctx) for each listed URL runs during the build. Build-time seo() and head() are supported.
 URL segments with spaces, Unicode and literal percent signs map to decoded filenames; encoded separators and
 dot-segments are rejected. Avoid names that differ only by case or Unicode normalization; case aliases and

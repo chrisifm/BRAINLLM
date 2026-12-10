@@ -23,6 +23,9 @@ Error views answer with their status, also when opened directly (`/403` is a 403
 2. Fill `<meta seo title="…" description="…">` (B0501/B1601 without it; `brain guide seo`).
 3. Exactly one `<main>` and one `<h1>` per view (B0405). Headings never skip a level (B0404).
 4. Link the view from the navigation in `views/_layout.brain` with a real `<a href="/users">` (works before JS loads).
+   `brain add view` does it for static routes, with a readable label (`send-story` → «Send story»; edit the text for
+   accents). Views behind a `_guard.jsbrain` (account, admin) are noindex and stay out of the public nav: link them
+   from the account area.
 5. Dynamic data: `export async function load(ctx)` in the view (server only; `brain guide data`).
    `throw notFound()` → 404 with `views/404.brain`; `throw redirect('/x')` → 303.
 6. `[id]` views that should be prerendered list their pages: `export async function paths() { return [{ id: '1' }] }`.

@@ -114,7 +114,7 @@ default with the instance suffix. Derived expressions and each-local IDs
 remain component-owned. Ids in views and layouts stay as written.
 `<pre raw>` and `<code raw>` keep their text literal (code samples with `{` `}`).
 `bind:value|checked` also accepts a field of a sig object: `bind:checked={prefs.email}`. `<select multiple bind:value={tags}>` binds an array of option values.
-Raw HTML only as `{@html sanitize(x)}`.
+Raw HTML only as `{@html sanitize(x)}`. It keeps formatting, lists, tables, `<a href>`, `<figure>` and `<img src alt width height>` (http(s) or relative URLs); scripts, styles, forms, iframes, `svg` and event handlers are removed, and every browser gets the same allowlist.
 
 ## Lifecycle and helpers
 `mounted(() => { …; return cleanup })` runs once after the DOM is in the page · `watch(() => q, (now, prev) => …)`
