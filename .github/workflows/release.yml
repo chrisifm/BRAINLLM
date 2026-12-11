@@ -209,10 +209,19 @@ jobs:
           NODE
       # platform packages first, so the launcher's optional dependencies exist when it appears
       - run: |
-          for f in pkgs/christianirack-brainllm-*-*.tgz; do case "$f" in *runtime*) ;; *) npm publish "./$f" --provenance --access public ;; esac; done
+          v='${{ steps.published-version.outputs.version }}'
+          # Idempotent: a package whose exact version is already served is skipped, so a rerun after a transient
+          # failure (a Sigstore 500 halfway through the loop) finishes the release instead of hitting "cannot publish over".
+          pub() {
+            for f in "$@"; do
+              n=$(basename "$f" .tgz); n=${n#christianirack-}; n=${n%-$v}
+              c=$(curl -s -o /dev/null -w '%{http_code}' -H 'Cache-Control: no-cache' "https://registry.npmjs.org/@christianirack/$n/-/$n-$v.tgz")
+              if [ "$c" = 200 ]; then echo "@christianirack/$n@$v is already published; skipped"; else npm publish "./$f" --provenance --access public; fi
+            done
+          }
+          for f in pkgs/christianirack-brainllm-*-*.tgz; do case "$f" in *runtime*) ;; *) pub "$f" ;; esac; done
           # npm can list a version before its tarball is served; a launcher published in that window installs without
           # its platform package. Wait until every platform tarball answers 200.
-          v='${{ steps.published-version.outputs.version }}'
           for f in pkgs/christianirack-brainllm-*-*.tgz; do
             case "$f" in *runtime*) continue ;; esac
             n=$(basename "$f" .tgz); n=${n#christianirack-}; n=${n%-$v}
@@ -220,10 +229,10 @@ jobs:
             c=0; for i in $(seq 1 60); do c=$(curl -s -o /dev/null -w '%{http_code}' -H 'Cache-Control: no-cache' "$url"); [ "$c" = 200 ] && break; sleep 20; done
             [ "$c" = 200 ] || { echo "::error::$url is not served ($c)"; exit 1; }
           done
-          npm publish ./pkgs/christianirack-brainllm-runtime-*.tgz --provenance --access public
-          npm publish ./pkgs/christianirack-brainllm-[0-9]*.tgz --provenance --access public
-          npm publish ./pkgs/christianirack-create-brainllm-*.tgz --provenance --access public
-          npm publish ./pkgs/christianirack-create-brainll-[0-9]*.tgz --provenance --access public
+          pub ./pkgs/christianirack-brainllm-runtime-*.tgz
+          pub ./pkgs/christianirack-brainllm-[0-9]*.tgz
+          pub ./pkgs/christianirack-create-brainllm-*.tgz
+          pub ./pkgs/christianirack-create-brainll-[0-9]*.tgz
 
 
   # The GitHub Release comes from the same CHANGELOG section npm users read; npm is already public at this point.

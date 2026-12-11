@@ -9,7 +9,12 @@ Every npm package (`@christianirack/brainllm`, its seven native platform package
 
 ## [Unreleased]
 
-## [0.10.61] - 2026-12-11
+## [0.10.62] - 2026-12-11
+
+### Changed
+- The release publishes idempotently: a package whose exact version is already on npm is skipped, so rerunning a
+  release that failed halfway (a transient Sigstore 500) completes it. 0.10.61 stopped after two native packages and
+  was never released; its fixes ship here.
 
 ### Fixed
 - A component attribute spelled like an imported name (`<List entries={props.entries} />` beside
