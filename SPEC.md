@@ -186,7 +186,8 @@ dates are omitted, never inferred from file modification times.
 Collections: `brain add collection blog` turns `content/blog/*.md` (frontmatter `title description date updated? tags? cover?
 author? draft?`) into pages, tag pages, `/blog/rss.xml` and `/blog/atom.xml`. In `load()`/`paths()`, with no import:
 `entries('blog')` `entry('blog', slug)` `tags('blog')` `tagged('blog', tag)` `pages('blog')` `page('blog', n)`; an entry has
-`slug url title description date tags html`. Never on the client (B0705).
+`slug url title description date tags html` plus every other frontmatter field (`parts: [a, "b, c"]` is a list of two:
+a quoted item keeps its commas). Never on the client (B0705); a prop named like a reader (`<List entries={props.entries}/>`) is fine.
 An entry lives at `/blog/<slug>` unless it says otherwise: brain.json `"content": { "permalinks": { "blog": "/:category/:slug" } }`
 (`:slug :collection :year :month :day` or any frontmatter field) or `permalink: /path` in one entry's frontmatter. `url`, feeds,
 llms.txt and the sitemap follow it; a view on that route (`views/[category]/[slug].brain` with `paths()`) renders the pages.

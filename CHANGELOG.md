@@ -9,6 +9,16 @@ Every npm package (`@christianirack/brainllm`, its seven native platform package
 
 ## [Unreleased]
 
+## [0.10.60] - 2026-12-11
+
+### Fixed
+- A component attribute spelled like an imported name (`<List entries={props.entries} />` beside
+  `import { entries } from 'brain:content'`) no longer keeps that import in the browser module, which failed the build
+  with "imports `brain:content`: Browser dependency". Words inside string literals (prop keys, template HTML) are not
+  uses of an import; a `${…}` interpolation still is.
+- A frontmatter flow list keeps the commas of a quoted item: `x: ["a, b", "c"]` is two items, not three
+  (`'it''s'` and `"say \"hi\""` escapes included).
+
 ## [0.10.59] - 2026-12-10
 
 ### Added

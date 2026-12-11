@@ -942,9 +942,108 @@ fn import_names(i: &Import) -> Vec<String> {
     i.default.iter().chain(i.namespace.iter()).chain(i.named.iter().map(|(_, l)| l)).map(|x| x.name.clone()).collect()
 }
 
-/// Whole-word occurrence of `name` in generated code.
+/// `code` with the text of its string literals blanked (same byte offsets): `'…'` and `"…"` close on their own line,
+/// a template literal keeps its `${…}` expressions. A quote that does not close on its line (one inside a regex or a comment) stays code.
+fn code_only(code: &str) -> String {
+    let b = code.as_bytes();
+    let mut out = b.to_vec();
+    let blank = |out: &mut Vec<u8>, from: usize, to: usize| {
+        for x in &mut out[from..to] {
+            if *x != b'\n' {
+                *x = b' ';
+            }
+        }
+    };
+    // Where the literal opened at `i` ends (index of its closing quote), or None when it never closes.
+    fn close(b: &[u8], i: usize) -> Option<usize> {
+        let q = b[i];
+        let mut j = i + 1;
+        while j < b.len() {
+            match b[j] {
+                b'\\' => j += 1,
+                b'\n' if q != b'`' => return None,
+                c if c == q => return Some(j),
+                b'$' if q == b'`' && b.get(j + 1) == Some(&b'{') => {
+                    // Skip the expression, with its own braces and literals.
+                    let mut depth = 0usize;
+                    j += 1;
+                    loop {
+                        match *b.get(j)? {
+                            b'{' => depth += 1,
+                            b'}' => {
+                                depth -= 1;
+                                if depth == 0 {
+                                    break;
+                                }
+                            }
+                            b'"' | b'\'' | b'`' => j = close(b, j)?,
+                            _ => {}
+                        }
+                        j += 1;
+                    }
+                }
+                _ => {}
+            }
+            j += 1;
+        }
+        None
+    }
+    let mut i = 0;
+    while i < b.len() {
+        if matches!(b[i], b'"' | b'\'' | b'`') {
+            if let Some(end) = close(b, i) {
+                if b[i] == b'`' {
+                    // Blank the text runs, keep each `${…}` as code.
+                    let mut k = i + 1;
+                    while k < end {
+                        if b[k] == b'\\' {
+                            blank(&mut out, k, (k + 2).min(end));
+                            k += 2;
+                        } else if b[k] == b'$' && b.get(k + 1) == Some(&b'{') {
+                            let mut depth = 0usize;
+                            let mut m = k + 1;
+                            while m < end {
+                                match b[m] {
+                                    b'{' => depth += 1,
+                                    b'}' => {
+                                        depth -= 1;
+                                        if depth == 0 {
+                                            break;
+                                        }
+                                    }
+                                    b'"' | b'\'' | b'`' => {
+                                        let e = close(b, m).unwrap_or(m);
+                                        out[m..=e].copy_from_slice(code_only(&code[m..=e]).as_bytes());
+                                        m = e;
+                                    }
+                                    _ => {}
+                                }
+                                m += 1;
+                            }
+                            k = m + 1;
+                        } else {
+                            blank(&mut out, k, k + 1);
+                            k += 1;
+                        }
+                    }
+                } else {
+                    blank(&mut out, i + 1, end);
+                }
+                i = end + 1;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    // Every blanked byte became an ASCII space, so the result is still valid UTF-8.
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Whole-word occurrence of `name` in generated code, outside string literals: a prop key (`get "entries"()`), a
+/// template's HTML or any text that spells an import's name does not keep that import in the module.
 fn mentions(code: &str, name: &str) -> bool {
     let w = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    let code = &code_only(code);
     code.match_indices(name).any(|(i, _)| {
         let before = &code[..i];
         // `ctx.session` is a property, not the import `session` (a spread `...session` still is).
@@ -1622,4 +1721,17 @@ fn svg_fragment(h: &str) -> bool {
     matches!(name.as_str(), "g" | "path" | "circle" | "ellipse" | "line" | "polyline" | "polygon" | "rect" | "text" | "tspan" | "textPath"
         | "defs" | "use" | "stop" | "linearGradient" | "radialGradient" | "clipPath" | "mask" | "pattern" | "marker" | "symbol"
         | "foreignObject" | "filter" | "image") || (name.starts_with("fe") && name.len() > 2)
+}
+
+#[cfg(test)]
+mod mention_tests {
+    #[test]
+    fn a_name_inside_a_string_is_not_a_use_but_one_inside_an_interpolation_is() {
+        assert!(!super::mentions("Child({ get \"entries\"() { return props.entries; } })", "entries"));
+        assert!(!super::mentions("tpl('<li>entries</li>')", "entries"));
+        assert!(super::mentions("let s = `n: ${entries('blog').length}`", "entries"));
+        assert!(super::mentions("let s = `a ${ `b ${entries}` }`", "entries"));
+        assert!(super::mentions("const r = /'/\nentries('x')", "entries"), "a quote that does not close on its line stays code");
+        assert_eq!(super::code_only("a(\"x\") + `y${z}w`").len(), "a(\"x\") + `y${z}w`".len());
+    }
 }

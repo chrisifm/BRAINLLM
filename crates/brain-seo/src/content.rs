@@ -130,6 +130,30 @@ fn unquote(v: &str) -> String {
     }
 }
 
+/// The items of a flow list `[a, "b, c", 'd']`: a comma inside a quoted item belongs to the item. Only a quote that
+/// opens the item starts one, so a plain `don't` stays a plain word.
+fn flow_items(inner: &str) -> Vec<&str> {
+    let (mut out, mut start, mut quote, mut escaped) = (vec![], 0, None, false);
+    for (i, c) in inner.char_indices() {
+        match quote {
+            Some(_) if escaped => escaped = false,
+            Some('"') if c == '\\' => escaped = true,
+            // `''` inside a single-quoted item is one quote.
+            Some('\'') if c == '\'' && inner[i + 1..].starts_with('\'') => escaped = true,
+            Some(q) if c == q => quote = None,
+            Some(_) => {}
+            None if (c == '"' || c == '\'') && inner[start..i].trim().is_empty() => quote = Some(c),
+            None if c == ',' => {
+                out.push(&inner[start..i]);
+                start = i + 1;
+            }
+            None => {}
+        }
+    }
+    out.push(&inner[start..]);
+    out
+}
+
 /// A file split into frontmatter fields and Markdown body.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Front {
@@ -210,8 +234,8 @@ pub fn frontmatter(src: &str) -> Result<Front, (usize, String)> {
             Value::List(vec![])
         } else if let Some(inner) = v.strip_prefix('[').and_then(|x| x.strip_suffix(']')) {
             Value::List(
-                inner
-                    .split(',')
+                flow_items(inner)
+                    .into_iter()
                     .map(unquote)
                     .filter(|x| !x.is_empty())
                     .collect(),
@@ -930,6 +954,16 @@ fn absolutize(html: &str, site: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_comma_inside_a_quoted_list_item_stays_in_the_item() {
+        let f = super::frontmatter("---\nx: [\"a, b\", 'c, d', e, \"say \\\"hi, you\\\"\", 'it''s, ok', don't, stop]\n---\nbody").unwrap();
+        let list = f.fields.iter().find(|(k, _)| k == "x").map(|(_, v)| v.clone());
+        assert_eq!(
+            list,
+            Some(super::Value::List(vec!["a, b".into(), "c, d".into(), "e".into(), "say \"hi, you\"".into(), "it's, ok".into(), "don't".into(), "stop".into()]))
+        );
+    }
+
     #[test]
     fn markdown_images_read_their_size_from_public_and_only_a_large_one_takes_the_priority() {
         let root = std::env::temp_dir().join(format!("brain-md-images-{}", std::process::id()));
