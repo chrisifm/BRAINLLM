@@ -26,7 +26,7 @@ fn a_prop_named_like_a_content_import_builds_and_quoted_list_items_keep_their_co
     .unwrap();
     std::fs::write(
         dir.join("comp/entry-list.brain"),
-        "<meta props=\"entries:list pages:obj?\">\n<ul>{#each props.entries as e (e.slug)}<li><a href={e.url}>{e.title}</a> <span data-parts={e.parts ? e.parts.length : 0}>parts</span></li>{/each}</ul>\n",
+        "<meta props=\"entries:list pages:obj?\">\n<ul>{#each entries as e (e.slug)}<li><a href={e.url}>{e.title}</a> <span data-parts={e.parts ? e.parts.length : 0}>parts</span></li>{/each}</ul>\n",
     )
     .unwrap();
     let home = std::fs::read_to_string(dir.join("views/home.brain")).unwrap().replacen(

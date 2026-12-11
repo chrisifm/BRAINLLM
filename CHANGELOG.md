@@ -9,7 +9,7 @@ Every npm package (`@christianirack/brainllm`, its seven native platform package
 
 ## [Unreleased]
 
-## [0.10.60] - 2026-12-11
+## [0.10.61] - 2026-12-11
 
 ### Fixed
 - A component attribute spelled like an imported name (`<List entries={props.entries} />` beside
