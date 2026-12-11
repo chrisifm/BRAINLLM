@@ -9,7 +9,7 @@ Every npm package (`@christianirack/brainllm`, its seven native platform package
 
 ## [Unreleased]
 
-## [0.10.63] - 2026-12-11
+## [0.10.64] - 2026-12-11
 
 ### Changed
 - Precompression gives a file over 1 MiB (llms-full.txt of a large collection, a big index in public/) the fast codecs

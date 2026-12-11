@@ -9,7 +9,7 @@ Every framework document with a one-line summary. Apps get their own generated d
 |---|---|
 | [Files](../SPEC.md#files) | `app.brain` entry: `<html lang>`, common `<head>`, layout, `<slot />` for the view. |
 | [Architecture (generate, don't hand-create files)](../SPEC.md#architecture-generate-dont-hand-create-files) | Every file kind has one folder, one naming rule and one generator. |
-| [Component (blocks in this order, all optional except markup)](../SPEC.md#component-blocks-in-this-order-all-optional-except-markup) | Props: `name:type=default` · `?` optional · neither = required. |
+| [Component (blocks in this order, all optional except markup)](../SPEC.md#component-blocks-in-this-order-all-optional-except-markup) | Props: `name:type=default` (the default is an expression: quote text, `base:str='/home'`) · `?` optional · neither = required. |
 | [BrainScript (closed JS subset)](../SPEC.md#brainscript-closed-js-subset) | Allowed: let const · arrow/function · if/else · for-of · return · await · try/catch/finally · throw · objects arrays spread destructuring · template strings ·… |
 | [Markup](../SPEC.md#markup) | `{expr}` · `attr={e}` · `class:x={bool}` · `style:prop={v}` (a per-instance custom property `style:--c={item.color}` is declared for `var(--c)`; an element wit… |
 | [Lifecycle and helpers](../SPEC.md#lifecycle-and-helpers) | `mounted(() => { …; return cleanup })` runs once after the DOM is in the page · `watch(() => q, (now, prev) => …)` runs only when `q` changes (`{ immediate: tr… |
