@@ -9,6 +9,9 @@ A page feels slow, a build reports a budget, a list is long, or before shipping 
   `log()` stripping happen in `brain build` with no flags.
 - Hashed immutable assets, a service worker and an in-memory `resource()` cache (`brain guide data`).
 - Every response is compressed (zstd, Brotli or gzip, negotiated per request): never add compression middleware (not machine-checked).
+- Phones: every page gets the framework's mobile base (layer `brain`: 16px fields, no tap delay, smooth in-page
+  scroll, `overscroll-behavior: contain` on dialogs). Full-height blocks use `100dvh` (`100svh` if they must not move
+  when the browser bar hides); no `background-attachment: fixed`; long lists `content-visibility: auto` + `contain-intrinsic-size`.
 - Predictive prefetch: internal links that scroll into view are fetched while the browser is idle, and hover or
   focus moves a link to the front, so the next view swaps without waiting. `data-prefetch="false"` on a link (or an
   ancestor) skips it; log-out paths, Save-Data and 2G are skipped by themselves.

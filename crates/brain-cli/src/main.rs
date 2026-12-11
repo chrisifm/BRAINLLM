@@ -2389,7 +2389,7 @@ pub(crate) fn compile_fn(root: PathBuf, dev: bool) -> brain_serve::CompileFn {
 }
 
 pub(crate) fn head_prepend() -> String {
-    format!("<style>{}</style>", brain_css::LAYER_ORDER)
+    format!("<style>{}{}</style>", brain_css::LAYER_ORDER, brain_css::BASE)
 }
 
 pub(crate) fn runtime_files() -> Vec<(String, String)> {

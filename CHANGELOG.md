@@ -9,10 +9,16 @@ Every npm package (`@christianirack/brainllm`, its seven native platform package
 
 ## [Unreleased]
 
-## [0.10.58] - 2026-12-10
+## [0.10.59] - 2026-12-10
 
 ### Added
 
+- A mobile base on every page, in the lowest cascade layer `brain` so any rule of the app wins: no text
+  inflation on rotation, 16px fields (iOS no longer zooms when one takes focus), no 300 ms tap delay and a light tap
+  highlight, smooth in-page scrolling unless the visitor reduces motion, anchors clear of the notch,
+  `overscroll-behavior: contain` on dialogs and popovers, and balanced headings. Existing apps get it on rebuild.
+- `brain theme glass|dark|paper|contrast` keeps the starter's mobile baseline (`100dvh`, 16px fields, 44px targets,
+  safe-area padding, no text inflation) and drops `background-attachment: fixed`, which repainted on every scroll.
 - Collection permalinks: brain.json `"content": { "permalinks": { "blog": "/:category/:slug" } }` (`:slug`,
   `:collection`, `:year`, `:month`, `:day` or any frontmatter field) or `permalink: /path` in one entry. `entry.url`,
   RSS, Atom, llms.txt and the sitemap use that address; an entry the pattern cannot fill is reported (B1823) and keeps
@@ -23,6 +29,7 @@ Every npm package (`@christianirack/brainllm`, its seven native platform package
 - A value named `t` (an `{#each … as t}` alias, `rows.map(t => t.id)`) no longer imports i18n into a view's server
   module: a build-time content `load` stayed request-time and `--static` failed with «request-time load() requires a
   server». Only a call `t(…)` reads the locale.
+- Router page changes scroll instantly (`behavior: 'instant'`), so smooth scrolling never animates a navigation.
 - The `<h1>` (or region) the router focuses after a client navigation no longer shows the theme's focus ring: it is
   focused with `focusVisible: false`, and where a browser still draws the ring it is hidden until that focus leaves.
   Buttons, links and fields keep their ring.

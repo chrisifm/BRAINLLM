@@ -266,6 +266,10 @@ New projects include `design.brain.json`, project-owned tokens and extendible `u
 `brain design blueprint --json`, `brain design query --json` and `brain manifest query --json`. Use this project's
 components/tokens throughout the app: no external CSS frameworks. Build mobile first, then tablet/desktop; preserve
 safe areas, readable input text, touch targets, focus, reduced motion and all interactive states.
+Every page already gets a mobile base in the lowest cascade layer `brain` (anything the app writes wins): no text
+inflation on rotation, 16px fields (no iOS zoom on focus), no tap delay, smooth in-page scrolling unless reduced motion
+(page changes stay instant), anchors clear of the notch, dialogs that do not scroll the page behind, balanced headings.
+Size full-screen blocks with `dvh`/`svh`, never `100vh` alone; never `background-attachment: fixed` (it repaints on every scroll).
 `brain design seed|configure --request <JSON>` prepares guarded source operations; apply them with `brain changes`.
 `brain design check --json` reports drift; `brain design gallery --json` prepares searchable project UI documentation.
 B2201 warns when one exact project token already represents a component style value; review its cascade before editing.

@@ -629,12 +629,29 @@ fn pseudo_element_start(s: &str) -> usize {
     s.len()
 }
 
-/// Order of the cascade layers every build declares first.
-pub const LAYER_ORDER: &str = "@layer reset,tokens,ui,comp,view;";
+/// Order of the cascade layers every build declares first. `brain` is the framework's mobile base ([`BASE`]): the
+/// lowest layer, so any rule of the app (tokens, reset, ui, comp, view or unlayered) wins over it.
+pub const LAYER_ORDER: &str = "@layer brain,reset,tokens,ui,comp,view;";
+
+/// Mobile and iOS defaults every page gets, in the lowest layer so an app only fills what it lacks: no font
+/// inflation on rotation, no zoom when an iOS field takes focus (16px), no 300 ms tap delay or gray tap box, smooth
+/// in-page scrolling unless the visitor reduces motion (the router's page changes stay instant), anchors clear of the
+/// notch, dialogs and popovers that do not scroll the page behind them, and balanced headings.
+pub const BASE: &str = "@layer brain{html{-webkit-text-size-adjust:100%;text-size-adjust:100%;scroll-padding-block-start:env(safe-area-inset-top,0px)}@media (prefers-reduced-motion:no-preference){html{scroll-behavior:smooth}}input,textarea,select{font-size:max(16px,1em)}a,button,input,select,textarea,label,summary,[role=button]{touch-action:manipulation;-webkit-tap-highlight-color:color-mix(in srgb,currentColor 12%,transparent)}dialog,[popover]{overscroll-behavior:contain}h1,h2,h3{text-wrap:balance}}";
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_mobile_base_is_the_lowest_layer() {
+        assert!(LAYER_ORDER.starts_with("@layer brain,"), "declared first = lowest priority: {LAYER_ORDER}");
+        assert!(BASE.starts_with("@layer brain{") && BASE.ends_with('}'));
+        for rule in ["text-size-adjust:100%", "font-size:max(16px,1em)", "touch-action:manipulation", "overscroll-behavior:contain", "prefers-reduced-motion:no-preference"] {
+            assert!(BASE.contains(rule), "{rule}");
+        }
+        assert_eq!(BASE.matches('{').count(), BASE.matches('}').count(), "balanced braces");
+    }
 
     #[test]
     fn parses_nesting_and_decls() {

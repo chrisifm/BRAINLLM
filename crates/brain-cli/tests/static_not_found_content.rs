@@ -25,5 +25,6 @@ fn a_static_not_found_page_lists_build_time_content() {
     assert!(ok && !b.contains("needs paths()"), "{b}");
     let html = std::fs::read_to_string(dir.join("dist/404.html")).unwrap();
     assert!(html.contains("href=\"/blog/hello-world") && html.contains("Page not found"), "prerendered with its entries: {html}");
+    assert!(html.contains("@layer brain,reset") && html.contains("@layer brain{"), "every page carries the framework's mobile base");
     let _ = std::fs::remove_dir_all(&tmp);
 }

@@ -35,8 +35,7 @@ indexes. BRAINLLM, Rust and Node are build tools; they do not need to be install
   still require the corresponding host configuration. Inspect the generated policy before deployment.
 
 ## Data and routes
-A literal page may use a build-time content-collection load, `views/404.brain` included (a not-found page that
-lists recent entries is built once into 404.html). A dynamic route must export paths() to enumerate
+A literal page may use a build-time content-collection load, `views/404.brain` included (built once into 404.html). A dynamic route must export paths() to enumerate
 its URLs; load(ctx) for each listed URL runs during the build. Build-time seo() and head() are supported.
 URL segments with spaces, Unicode and literal percent signs map to decoded filenames; encoded separators and
 dot-segments are rejected. Avoid names that differ only by case or Unicode normalization; case aliases and
@@ -121,9 +120,7 @@ llms.txt links to HTML pages instead of omitted Markdown copies. `seo.manifest`,
 control their generated files and matching links. Set the real public origin for absolute sitemap/canonical links. Review `seo.ai` when choosing crawler access.
 For a deliberate link to the live site on the same origin, use an absolute HTTP(S) href with `rel="external"`.
 Doctor lists that origin as unchecked; this does not exempt relative broken links, images or other assets.
-Own API in a separate server on the same origin (it serves `dist/` and `/api/…`): list its prefixes in `"seo": { "external": ["/api/", "/openapi.json"] }` so links to them pass the link check; same-origin `fetch('/api/…')` needs no `csp.connectSrc`.
-The same list covers files a post-build step writes into dist/ (`/openapi.json`, a generated feed): `seo.external`
-is every path served outside the build, and both the SEO link check and doctor's staticArtifact accept links to it.
+Own API in a separate server on the same origin (it serves `dist/` and `/api/…`): list its prefixes in `"seo": { "external": ["/api/", "/openapi.json"] }` so links to them pass the link check; same-origin `fetch('/api/…')` needs no `csp.connectSrc`. The same list covers files a post-build step writes into dist/ (`/openapi.json`, a feed): `seo.external` is every path served outside the build; the SEO link check and doctor's staticArtifact accept links to it.
 
 ## Minimal correct example
 Create views/contact.brain, link it from the navigation, and rebuild:

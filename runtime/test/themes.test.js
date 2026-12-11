@@ -26,6 +26,14 @@ test('presets: glass, dark, paper and contrast exist and define every token of t
   for (const f of themes) assert.deepEqual(Object.keys(tokens(readFileSync(new URL(f, dir), 'utf8'))).sort(), starter, f)
 })
 
+test('every preset keeps the mobile baseline of the starter theme and no fixed background', () => {
+  for (const f of themes) {
+    const css = readFileSync(new URL(f, dir), 'utf8')
+    for (const rule of ['100dvh', 'text-size-adjust: 100%', 'font-size: max(16px, 1em)', 'min-block-size: 44px', 'touch-action: manipulation', 'env(safe-area-inset-bottom, 0px)']) assert.ok(css.includes(rule), `${f}: ${rule}`)
+    assert.ok(!css.includes('background-attachment: fixed'), `${f}: a fixed background repaints on every scroll on phones`)
+  }
+})
+
 test('every text pair passes AA (4.5:1); the contrast preset passes AAA (7:1)', () => {
   for (const f of themes) {
     const t = tokens(readFileSync(new URL(f, dir), 'utf8')), min = f === 'contrast.cssbrain' ? 7 : 4.5

@@ -1052,7 +1052,8 @@ const settle = () => new Promise(r => setTimeout(r, 5))
 test('a superseded navigation never swaps, scrolls or moves focus after the newer one (History)', async () => {
   hist()
   const scrolls = []
-  globalThis.scrollTo = (x, y) => scrolls.push(y)
+  scrolls.raw = []
+  globalThis.scrollTo = (o, y) => (scrolls.raw.push(o), scrolls.push(typeof o === 'object' ? o.top : y))
   const { m } = page()
   const g = gated()
   const r = router({ parse, hard: u => assert.fail('hard ' + u) })
@@ -1067,6 +1068,7 @@ test('a superseded navigation never swaps, scrolls or moves focus after the newe
   await slow
   assert.equal(m.textContent, 'Page C') // the stale response is dropped
   assert.equal(scrolls.length, 1) // and it does not scroll the newer page back to the top
+  assert.equal(scrolls.raw[0].behavior, 'instant', 'a page change never animates, even with smooth scrolling on')
   g.restore()
   r.stop()
 })

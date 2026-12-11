@@ -68,12 +68,8 @@ For every indexable landing, article, docs, product or profile page; plan discov
 - Public per-request pages without params are listed in /sitemap.xml and llms.txt; a sitemap with no URL is B1900.
 - Sitemaps and robots `Sitemap:` need the deployed origin: `PUBLIC_SITE_URL` in the `[production]` section of
   `.brain_env`. With none, or a placeholder (example.com, `*.test`, localhost: B0736, also in `brain doctor`), the build publishes neither and warns; `brain build --site https://your-domain` overrides it.
-- Collections: `brain add collection blog` turns `content/blog/*.md` (frontmatter `title description date updated?
-  tags? cover? author? draft?`) into pages, tag pages, RSS and Atom, with Article JSON-LD.
-  Another address for the entries (`/<category>/<slug>` instead of `/blog/<slug>`): brain.json
-  `"content": { "permalinks": { "blog": "/:category/:slug" } }` or `permalink: /path` in one entry. Feeds, llms.txt,
-  the sitemap and `entry.url` follow it; render those pages from `views/[category]/[slug].brain` with `paths()` and
-  delete the generated `views/blog/[slug].brain` so the old address is not built twice.
+- Collections: `brain add collection blog` turns `content/blog/*.md` (frontmatter `title description date updated? tags? cover? author? draft?`) into pages, tag pages, RSS and Atom, with Article JSON-LD.
+  Other entry address: brain.json `"content":{"permalinks":{"blog":"/:category/:slug"}}` or `permalink: /path` (feeds, llms.txt, sitemap and `entry.url` follow); render it from `views/[category]/[slug].brain` with `paths()` and delete `views/blog/[slug].brain`.
 
 ## 4. What is automatic (never hand-write it)
 `brain build` writes robots.txt, sitemap.xml, llms.txt, llms-full.txt, a Markdown twin of every indexable page

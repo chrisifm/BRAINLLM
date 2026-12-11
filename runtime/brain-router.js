@@ -384,8 +384,9 @@ export function router(o = {}) {
     if (!(await load(u))) return // a newer navigation (or a full load) owns scroll and focus now
     here = location.href
     const hash = new URL(u, location.href).hash, t = hash && document.getElementById(hash.slice(1))
-    if (t) t.scrollIntoView()
-    else G.scrollTo?.(0, push ? 0 : history.state?.y || 0)
+    // instant: a page change is a jump, even when the app (or the framework base) asks for smooth scrolling
+    if (t) t.scrollIntoView({ behavior: 'instant' })
+    else G.scrollTo?.({ left: 0, top: push ? 0 : history.state?.y || 0, behavior: 'instant' })
     landed(u)
   }
   const click = e => {
