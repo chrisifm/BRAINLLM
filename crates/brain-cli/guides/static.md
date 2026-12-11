@@ -102,7 +102,7 @@ fail before writing the artifact. The layout also applies to doctor and MCP buil
 preloads, compressed copies and the payload ledger follow the actual destinations.
 `inlineCss` defaults true (small sheets may be inline); false keeps generated sheets in the CSS folder. Dynamic
 style attributes remain dynamic. `compression` defaults small; fast reduces build-time encoding work while still
-keeping raw files and useful gzip/Brotli/zstd variants. Budgets use actual resulting bytes under either profile.
+keeping raw files and useful gzip/Brotli/zstd variants; files over 1 MiB always use the fast codecs. Budgets use actual bytes.
 `fonts` optionally separates hashed fonts from other assets (otherwise they follow `assets`).
 `precompressed:false` omits generated .gz/.br/.zst siblings. `hostFiles:false` omits deployment configuration hints;
 configure security headers and redirects on the host. Neither setting removes authored public files or required Wasm.

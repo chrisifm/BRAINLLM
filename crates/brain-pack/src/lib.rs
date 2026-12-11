@@ -187,6 +187,9 @@ fn compress_workers_never_exceed_the_files() {
     assert!((1..=64).contains(&compress_workers(10_000)));
 }
 
+/// Files larger than this are precompressed with the fast codecs in every `staticOutput.compression` profile.
+const LARGE_COMPRESS: usize = 1 << 20;
+
 /// Threads that precompress the build: one per core up to 8 (each file is independent and lands in a sorted map, so
 /// the output does not depend on the count). `BRAIN_COMPRESS_WORKERS` (1..=64) fixes it, e.g. 1 or 2 on a busy server.
 fn compress_workers(files: usize) -> usize {
@@ -2710,9 +2713,15 @@ fn build_inner_with_options(
         .map(|(p, c)| (p, c.as_bytes()))
         .chain(public_bin.iter().filter(|(p, b)| asset_layout.precompressed && compressible(p) && b.len() > 256 && !p.ends_with(".gz")).map(|(p, b)| (p, b.as_slice())))
         .collect();
-    let (gzip_key, gzip_of, brotli_key, brotli_quality, zstd_key, zstd_level): (&str, fn(&[u8]) -> Vec<u8>, _, _, _, _) = if asset_layout.fast_compression {
-        ("gz-lazy-c128", gzip::gzip_fast, "br-9.1.1-q5-w22", 5, "zst-0.14-l3", 3)
-    } else { ("gz", gzip_smallest, "br-9.1.1-q11-w22", 11, "zst-0.14-l19", 19) };
+    type Codecs = (&'static str, fn(&[u8]) -> Vec<u8>, &'static str, u32, &'static str, i32);
+    const FAST: Codecs = ("gz-lazy-c128", gzip::gzip_fast, "br-9.1.1-q5-w22", 5, "zst-0.14-l3", 3);
+    const SMALLEST: Codecs = ("gz", gzip_smallest, "br-9.1.1-q11-w22", 11, "zst-0.14-l19", 19);
+    // Above LARGE_COMPRESS bytes (llms-full.txt, a big search index or sitemap) every profile uses the fast codecs: the
+    // smallest ones took minutes on one 12 MB file for a few percent, and such files are fetched rarely, by crawlers.
+    let codecs_for = |len: usize| if asset_layout.fast_compression || len > LARGE_COMPRESS { FAST } else { SMALLEST };
+    // Largest first, so a big file does not start last and keep one thread busy after the rest finished.
+    let mut entries = entries;
+    entries.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then_with(|| a.0.cmp(b.0)));
     let results: std::sync::Mutex<BTreeMap<String, Vec<u8>>> = Default::default();
     let next = std::sync::atomic::AtomicUsize::new(0);
     let compressed = std::sync::atomic::AtomicUsize::new(0);
@@ -2726,6 +2735,7 @@ fn build_inner_with_options(
                 let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let Some((p, c)) = entries.get(i) else { break };
                 brain_metrics::count(brain_metrics::Counter::Compressions, 1);
+                let (gzip_key, gzip_of, brotli_key, brotli_quality, zstd_key, zstd_level) = codecs_for(c.len());
                 let z = cached_codec(&root, gzip_key, c, || Ok(gzip_of(c))).unwrap_or_else(|_| gzip_of(c));
                 let br = cached_codec(&root, brotli_key, c, || if brotli_quality == 11 { brotli::compress(c) } else { brotli::compress_with_quality(c, brotli_quality) });
                 // zstd (Chrome 123+, Firefox 126+): kept only when it beats Brotli, because every client that accepts
@@ -2808,7 +2818,7 @@ fn build_inner_with_options(
             }
             let entry = ledger::page(&p.route,&p.file,&p.html,&base,&files,&binary,&sources)?;
             let smallest = smallest_pages.contains(&p.file);
-            let (page_key, page_codec): (&str, fn(&[u8]) -> Vec<u8>) = if smallest { ("gz", gzip_smallest) } else { (gzip_key, gzip_of) };
+            let (page_key, page_codec): (&str, fn(&[u8]) -> Vec<u8>) = if smallest { ("gz", gzip_smallest) } else { let c = codecs_for(p.html.len()); (c.0, c.1) };
             let known = page_sizes.get(&p.file).copied();
             let (html_gz, html_shared) = match known {
                 Some(sizes) => sizes,

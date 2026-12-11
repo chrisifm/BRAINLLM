@@ -9,6 +9,18 @@ Every npm package (`@christianirack/brainllm`, its seven native platform package
 
 ## [Unreleased]
 
+## [0.10.63] - 2026-12-11
+
+### Changed
+- Precompression gives a file over 1 MiB (llms-full.txt of a large collection, a big index in public/) the fast codecs
+  in every profile and starts the largest files first: one 12 MB file at the smallest codecs held a 4,800-file build in
+  `compress` for 5 minutes on one thread.
+- A build that fails only `budget.viewKB` exits 4 (dist/ is complete) instead of 2, and `--json` reports phase `budget`.
+
+### Fixed
+- An unquoted text default in `<meta props>` (`base:str=/home`) reports B0004 naming the prop and the quoted form
+  (`base:str='/home'`) instead of B0001 "unclosed regular expression".
+
 ## [0.10.62] - 2026-12-11
 
 ### Changed

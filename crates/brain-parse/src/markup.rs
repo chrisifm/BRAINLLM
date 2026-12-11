@@ -712,8 +712,18 @@ impl<'a> Markup<'a> {
                 pos += 1;
             } else if self.src[pos..end].starts_with('=') {
                 pos += 1;
-                let mut p = self.js_at(pos, end)?;
-                let e = p.assignment()?;
+                // A default is an expression: `base:str=/home` reads as an unclosed regex. Name the prop and the
+                // quoted form instead of the lexer's error.
+                let raw = self.src[pos..end].split_whitespace().next().unwrap_or("").to_string();
+                let parsed = self.js_at(pos, end).and_then(|mut p| p.assignment());
+                let e = match parsed {
+                    Ok(e) => e,
+                    Err(d) if !raw.starts_with(['\'', '"', '`']) => {
+                        let quoted = raw.replace('\'', "\\'");
+                        return Err(Diag::new("B0004", self.file, self.span(pos, pos + raw.len().max(1)), format!("the default of prop `{name}` is not an expression: `{raw}` ({})", d.msg), format!("a default is a JS expression, so quote text: `{name}:{ty_str}='{quoted}'`")));
+                    }
+                    Err(d) => return Err(d),
+                };
                 pos = e.span().end as usize;
                 default = Some(e);
             }

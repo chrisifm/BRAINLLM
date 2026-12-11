@@ -22,7 +22,7 @@ A page feels slow, a build reports a budget, a list is long, or before shipping 
    `brain run --profile` prints one JSON line per edit with compile time and JS/CSS size. `brain run` prints an
    `impact {…}` line per save with Δ bytes per view.
 2. **Set a budget.** `brain.json` `{"budget": {"viewKB": 30}}` fails the build when a route's emitted JS + CSS + HTML
-   passes 30 KiB (a conservative total that includes deferred JS).
+   passes 30 KiB (a conservative total that includes deferred JS); it exits 4 with dist/ complete, 2 means no output.
 3. **Defer heavy components.** `<Chart lazy />` loads when visible · `lazy="idle"` · `lazy="interaction"` (renders an
    accessible load button). Only a component that cannot render on the server gets `<meta client>` with a sized
    placeholder: `<meta client height="320px">` or `<meta client width="100%" aspect="16/9">`.

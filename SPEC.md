@@ -74,7 +74,7 @@ Names: files kebab-case, components PascalCase from the file name, one export pe
 MARKUP
 <style> CSS </style>
 ```
-Props: `name:type=default` · `?` optional · neither = required. Types: str num bool list obj fn any.
+Props: `name:type=default` (the default is an expression: quote text, `base:str='/home'`) · `?` optional · neither = required. Types: str num bool list obj fn any.
 More `<meta>` attributes: `value:str~` (`~` bindable: the child may write it) · `emits="select:obj close"` · `expose="open"`.
 
 ## BrainScript (closed JS subset)
@@ -205,7 +205,8 @@ The whole run has no fixed limit: a site with more than 100 pages renders in par
 pages, at most 4 and the machine's cores; `BRAIN_PRERENDER_WORKERS` fixes the count, 1 on a busy server).
 Precompression uses one thread per core up to 8 (`BRAIN_COMPRESS_WORKERS` fixes it) and reuses `.brain/cache/` copies
 of unchanged files across BRAINLLM upgrades; `staticOutput.compression:'fast'` trades a few bytes for much less time; a page it puts over
-`budget.viewKB` is recompressed with the smallest gzip, so the budget passes or fails as with `small`.
+`budget.viewKB` is recompressed with the smallest gzip, so the budget passes or fails as with `small`. A file over 1 MiB
+(llms-full.txt, a large index) always gets the fast codecs, and the largest files are compressed first.
 Static-only brain.json `staticOutput` optionally selects `js`, `css`, `images` and `assets` folders (safe relative URL
 paths; `.` means the export root). Defaults preserve the usual output. `inlineCss:false` emits small stylesheets too;
 `compression:'fast'|'small'` chooses encoding effort (small default), with actual-byte budgets. Original public/ URLs
@@ -552,7 +553,8 @@ you name is always written).
 `brain shot <route>` (Unix + Chrome): PNG and accessibility outline for mobile/desktop. Use `--viewport mobile|desktop|both`,
 `--text` for the outline, `--baseline <name>` to compare, and explicitly add `--update-baseline` to approve a new image.
 `--max-diff <0..1>` sets the allowed changed-pixel fraction (default 0). A mismatch or accessibility issue fails the check.
-`brain.json` `{"budget":{"viewKB":30}}` fails the build when a route exceeds 30 KiB of emitted JS + CSS + HTML.
+`brain.json` `{"budget":{"viewKB":30}}` fails the build when a route exceeds 30 KiB of emitted JS + CSS + HTML; that failure
+exits 4 (dist/ is complete, only over budget) instead of 2 (no usable output), and `--json` reports phase `budget`.
 This conservative total includes deferred JS dependencies; it is not a measurement of initial network transfer.
 <!--planned:#40-->
 CLI `brain undo` and version-to-version `brain migrate`; runtime budgets `mountMs` (p95) and `heapMB`.

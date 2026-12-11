@@ -1471,7 +1471,7 @@ pub(crate) fn run_build(root: &Path, site: Option<String>) -> Result<BuildReport
 
 /// `run_build` reporting its phases to the terminal view (`brain build`; MCP and tests pass None).
 pub(crate) fn run_build_with(root: &Path, site: Option<String>, env_name: &str, progress: Option<&term::Progress>) -> Result<BuildReport, BuildError> {
-    Ok(run_build_assessed_with(root, site, env_name, progress)?.into_report()?)
+    run_build_assessed_with(root, site, env_name, progress)?.into_report()
 }
 
 // An assessment retains fresh output and measured payloads when only the budget fails. Normal builds still
@@ -2120,7 +2120,8 @@ fn build_exit(args: &[String]) -> ExitCode {
             } else {
                 eprintln!("error: {}", e.message);
             }
-            ExitCode::from(2)
+            // 4: dist/ is complete and only over budget.viewKB (deployable on purpose); 2: no usable output.
+            ExitCode::from(if e.phase == build_assessment::BUDGET_PHASE { 4 } else { 2 })
         }
     }
 }

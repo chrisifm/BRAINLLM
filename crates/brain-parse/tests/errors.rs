@@ -36,6 +36,10 @@ fn markup_structure() {
     assert_eq!(err("<p>{a b}</p>").code, "B0002");
     assert_eq!(err("<meta props=\"n:number=0\">").code, "B0004");
     assert_eq!(err("<meta props=\"n=0\">").code, "B0004");
+    // An unquoted text default names the prop and the quoted form, not "unclosed regular expression".
+    let d = err("<meta props=\"base:str=/home\">");
+    assert_eq!(d.code, "B0004");
+    assert!(d.msg.contains("`base`") && d.fix.contains("base:str='/home'"), "{} / {}", d.msg, d.fix);
 }
 
 #[test]

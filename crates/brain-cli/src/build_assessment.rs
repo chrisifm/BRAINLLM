@@ -2,6 +2,9 @@
 use crate::BuildReport;
 use brain_mcp::Json;
 
+/// The phase of a build that wrote all of dist/ but failed budget.viewKB.
+pub(crate) const BUDGET_PHASE: &str = "budget";
+
 pub(crate) struct Assessment {
     pub report: BuildReport,
     pub budget_error: Option<String>,
@@ -9,8 +12,13 @@ pub(crate) struct Assessment {
     pub budget_warnings: Vec<String>,
 }
 impl Assessment {
-    pub fn into_report(self) -> Result<BuildReport, String> {
-        match self.budget_error { Some(error) => Err(error), None => Ok(self.report) }
+    /// A budget failure is phase `budget`: dist/ is complete and only over budget.viewKB, so `brain build` exits 4
+    /// instead of 2 and a deploy script can tell "complete but heavy" from "no usable output".
+    pub fn into_report(self) -> Result<BuildReport, crate::BuildError> {
+        match self.budget_error {
+            Some(error) => Err(crate::BuildError { message: error, phase: BUDGET_PHASE, diagnostics: Vec::new() }),
+            None => Ok(self.report),
+        }
     }
     pub fn doctor_json(&self) -> Json {
         let mut fields = vec![

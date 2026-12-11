@@ -37,6 +37,10 @@ fn build_budget_measures_output_and_fails_when_route_exceeds_it() {
     }
     set_budget(r#"{"viewKB":0}"#);
     assert!(run(&app, &["build", "--json", "--progress=off"], false).contains("budget.viewKB exceeded on /"));
+    // Only over budget: dist/ is complete, and the exit code (4, not 2) lets a deploy script tell it apart.
+    let over = Command::new(env!("CARGO_BIN_EXE_brain")).args(["build", "--progress=off"]).current_dir(&app).stdin(Stdio::null()).output().unwrap();
+    assert_eq!(over.status.code(), Some(4), "{}", String::from_utf8_lossy(&over.stderr));
+    assert!(app.join("dist/index.html").exists());
     set_budget(r#"{"mountMs":16}"#);
     assert!(run(&app, &["build", "--progress=off"], false).contains("requires browser measurements"));
     set_budget(r#"{"heapMB":20}"#);
