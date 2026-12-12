@@ -9,7 +9,9 @@ Every npm package (`@christianirack/brainllm`, its seven native platform package
 
 ## [Unreleased]
 
-## [0.10.65] - 2026-12-11
+## [0.10.66] - 2026-12-11
+
+0.10.65 failed verify on the length of the static guide and was never released; its fixes ship here.
 
 ### Fixed
 - A production build no longer folds a `drv` to a constant when it reads its signal only through a local function

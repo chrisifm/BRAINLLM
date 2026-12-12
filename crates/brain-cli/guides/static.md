@@ -28,14 +28,11 @@ indexes. BRAINLLM, Rust and Node are build tools; they do not need to be install
   Precompression negotiation needs host support; merely uploading a .br file does not enable compression.
 - Generated text includes format-valid compiler attribution by default; only an explicit user request permits root compilerBranding:false. brain-build.json identifies the generator for binary
   assets and compressed variants; copied assets retain their byte identity and original licenses.
-- No server.mjs or _server/ artifacts are exported. A successful static rebuild removes stale server output
-  and old chunks from dist/. Upload a complete build together rather than mixing revisions.
+- No server.mjs or _server/ artifacts are exported. A successful static rebuild removes stale server output and old chunks from dist/. Upload a complete build together rather than mixing revisions.
 - _headers, _redirects and _brain/ host configurations are optional deployment hints. HTML and assets do not
   depend on the host understanding them. HTTP redirects, security/cache headers and a real HTTP 404 status
   still require the corresponding host configuration. Inspect the generated policy before deployment.
-- A path that is only a `redirects.json` rule (`/` sent to another site, no views/home.brain) has no index.html:
-  `brain preview` serves it from brain-build.json and applies the rule, and the doctor's staticArtifact gate counts
-  links to it as `redirected` instead of missing. `brain preview` reloads dist/ after each new `brain build`.
+- A path that is only a `redirects.json` rule (no index.html): `brain preview` applies it and staticArtifact counts links to it as `redirected`. `brain preview` reloads dist/ after each build.
 
 ## Data and routes
 A literal page may use a build-time content-collection load, `views/404.brain` included (built once into 404.html). A dynamic route must export paths() to enumerate
