@@ -31,6 +31,10 @@ pub(crate) fn audit_output(root: &Path, dist: &Path) -> Result<Json, String> {
     let origin = crate::env::value(root, "production", "PUBLIC_SITE_URL").or(config.site).unwrap_or_else(|| "https://static-audit.invalid".into());
     let site = Url::parse(&origin).map_err(|_| "static audit needs a valid site origin")?;
     let prefix = brain_pack::read_base(root);
+    // `redirects.json` rules (emitted to `_redirects` and nginx): a link to their source is answered by the host's
+    // redirect, as B0776 already accepts. Only the rules count here, not the slash policy.
+    let redirect_rules = fs::read_to_string(dist.join("_redirects")).map(|s| brain_seo::redirects::parse_netlify(&s).0).unwrap_or_default();
+    let mut redirected = 0;
     let mut references = Vec::new();
     let mut ids = BTreeMap::new();
     let mut id_targets = BTreeMap::new();
@@ -147,6 +151,7 @@ pub(crate) fn audit_output(root: &Path, dist: &Path) -> Result<Json, String> {
             };
             let target = if files.contains_key(&decoded) && !url.path().ends_with('/') { Some(decoded.clone()) }
                 else { let index = if decoded.is_empty() { "index.html".into() } else { format!("{decoded}/index.html") }; files.contains_key(&index).then_some(index) };
+            if target.is_none() && redirect_rules.iter().any(|rule| brain_seo::redirects::apply(rule, url.path()).is_some()) { redirected += 1; continue; }
             let Some(target) = target.filter(|p| !brain_pack::private::is_private(p)) else { ref_issues.push(((seq, 0), issue(&r.file, &r.url, "missing resource or page on ordinary static hosting"))); continue; };
             if let Some(fragment) = url.fragment().filter(|f| !f.is_empty() && !f.starts_with(":~:text=")) && r.fragment {
                 if pending.len() >= MAX_PENDING_FRAGMENTS { return Err("static artifact exceeds the declared-reference analysis limit".into()); }
@@ -181,7 +186,7 @@ pub(crate) fn audit_output(root: &Path, dist: &Path) -> Result<Json, String> {
     Ok(Json::obj([
         ("ok", Json::Bool(issues.is_empty())), ("mode", Json::str("static-artifact")),
         ("pages", Json::Num(pages as f64)), ("files", Json::Num(files.len() as f64)),
-        ("references", Json::Num((checked + id_reference_count) as f64)), ("issues", Json::Arr(issues)),
+        ("references", Json::Num((checked + id_reference_count) as f64)), ("redirected", Json::Num(redirected as f64)), ("issues", Json::Arr(issues)),
         ("externalOriginsUnchecked", Json::Arr(external.iter().map(Json::str).collect())),
         ("coverage", Json::str("All emitted HTML/SVG attributes, srcset, CSS URLs/imports, literal module imports and new URL resources; local targets, fragments, duplicate IDs, ARIA/HTML document ID references and generated SHA-384 integrity. Template contents are excluded from document ID scope; instantiated templates and shadow roots need browser tests. Does not execute JavaScript, submit forms or fetch external services. Dynamic URLs and interaction paths still require browser tests.")),
     ]))
@@ -321,6 +326,18 @@ mod tests {
         assert_eq!(report.get("pages"), Some(&Json::Num(2.0)));
         assert_eq!(report.get("externalOriginsUnchecked"), Some(&Json::Arr(vec![Json::str("https://other.example.com")])));
         assert!(!report.stringify().contains("missing-comment") && !report.stringify().contains("missing-string"));
+    }
+    #[test]
+    fn a_link_to_a_redirects_json_source_is_answered_by_the_host() {
+        let app = app();
+        fs::remove_file(app.0.join("dist/index.html")).unwrap();
+        fs::write(app.0.join("dist/_redirects"), "/site/ https://video.example/@channel 302\n").unwrap();
+        fs::write(app.0.join("dist/docs/about.html"), "<a href='/site/'>Home</a><a href='/site/gone/'>Gone</a>").unwrap();
+        let report = audit(&app.0).unwrap();
+        assert_eq!(report.get("redirected"), Some(&Json::Num(1.0)), "{}", report.stringify());
+        let Some(Json::Arr(issues)) = report.get("issues") else { panic!("no issues array") };
+        let refs: Vec<&str> = issues.iter().filter_map(|i| i.get("reference").and_then(Json::as_str)).collect();
+        assert!(refs.contains(&"/site/gone/") && !refs.contains(&"/site/"), "{}", report.stringify());
     }
     #[test]
     fn a_large_site_is_checked_file_by_file_and_anchors_wait_for_every_file() {

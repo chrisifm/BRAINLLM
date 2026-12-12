@@ -554,6 +554,8 @@ COMPILER:
   subscription. Effects are never folded (since 0.10.53): an inlined body ran during SSR and prerender, and left no
   `fx` import, so a prerendered view without `load` shipped as an island and its effect waited for the first event.
   The pack treats a view that reaches `fx` as live: it mounts on load.
+  A `drv` that calls or references a local function, or a plain top-level value built from one or from a cell
+  (`list.filter(keep)`, `const rules = { keep }`), is never folded (since 0.10.65): dev kept it reactive.
 - Precomputed DOM paths: codegen emits exact `firstChild`/`nextSibling` per hole (no `querySelector`).
   Release 0.5.0 constructs each access expression without repeatedly formatting its growing prefix; emitted
   expressions are unchanged. Sharing additional parent references is a separate optimization, not established here.

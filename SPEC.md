@@ -538,7 +538,7 @@ Granular: `brain add view|comp|ui <name> --props "…"` · `brain check --json` 
 `brain add comp <name> --blank` emits minimal noninteractive markup and a slot, preserving typed props and its
 colocated test while omitting example state, controls and CSS. Other kinds reject this switch. MCP `brain_add`
 accepts the equivalent `blank: true` only for kind `comp`.
-Also: `brain preview` (temporary loopback server for `dist/`, Unix) · `brain explain <code>` ·
+Also: `brain preview` (temporary loopback server for `dist/`, Unix; applies `_redirects` and reloads after each build) · `brain explain <code>` ·
 `brain doctor --fix` (apply mechanical fixes and update `.brain_env.example`, then run the full doctor). Config: `brain.json`.
 <!--planned:#68-->
 Unified exit codes across all commands: 0 ok · 1 project errors · 2 usage · 3 internal.

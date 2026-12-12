@@ -135,7 +135,8 @@ pub fn run(root: &Path, args: &[String]) -> Result<(), String> {
     }
     let root = root.canonicalize().map_err(|e| e.to_string())?;
     let dist = root.join("dist");
-    if !["index.html", "index.brain", "server.mjs"]
+    // A static site whose `/` is a `redirects.json` rule has no index file: `brain-build.json` marks a finished build.
+    if !["index.html", "index.brain", "server.mjs", "brain-build.json"]
         .iter()
         .any(|f| dist.join(f).is_file())
     {
@@ -151,7 +152,11 @@ pub fn run(root: &Path, args: &[String]) -> Result<(), String> {
     let _signals = Signals::install();
     if !dist.join("server.mjs").is_file() {
         listener.set_nonblocking(true).map_err(|e| e.to_string())?;
-        let handler = Arc::new(brain_serve::prod::Static::load(&dist, &base));
+        let mut handler = Arc::new(brain_serve::prod::Static::load(&dist, &base));
+        // A new `brain build` rewrites the manifest: reload pages, CSP hashes and redirects instead of serving HTML
+        // that points at chunks the build removed.
+        let stamp = || std::fs::metadata(dist.join("brain-build.json")).and_then(|m| m.modified()).ok();
+        let mut built = stamp();
         let mut tasks: Vec<(std::thread::JoinHandle<()>, TcpStream)> = Vec::new();
         ready(&url, "static", json)?;
         let result = loop {
@@ -169,6 +174,11 @@ pub fn run(root: &Path, args: &[String]) -> Result<(), String> {
             if tasks.len() < 8 {
                 match listener.accept() {
                     Ok((s, _)) => {
+                        let now = stamp();
+                        if now != built {
+                            built = now;
+                            handler = Arc::new(brain_serve::prod::Static::load(&dist, &base));
+                        }
                         let _ = s.set_nonblocking(false);
                         let _ = s.set_read_timeout(Some(Duration::from_secs(1)));
                         let _ = s.set_write_timeout(Some(Duration::from_secs(1)));

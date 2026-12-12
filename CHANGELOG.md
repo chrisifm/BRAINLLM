@@ -9,6 +9,23 @@ Every npm package (`@christianirack/brainllm`, its seven native platform package
 
 ## [Unreleased]
 
+## [0.10.65] - 2026-12-11
+
+### Fixed
+- A production build no longer folds a `drv` to a constant when it reads its signal only through a local function
+  passed by reference (`list.filter(keep).length`) or through a plain top-level value built from one or from a cell
+  (`const rules = { keep }`): dev and `brain test` kept it reactive, so `brain doctor` passed while the built page
+  never updated.
+- B1899 does not count `<img loading="lazy">`: a page whose images were all lazy still reported "asks for N files",
+  with no way to resolve it.
+- `brain preview` serves a static dist/ whose `/` is only a `redirects.json` rule (no index.html; brain-build.json
+  marks the finished build), and reloads dist/ after each new `brain build` instead of serving HTML and CSP hashes
+  that point at removed chunks.
+- The doctor's `staticArtifact` gate counts links to a `redirects.json` source as `redirected` instead of "missing
+  resource or page", matching B0776.
+- B0710's fix says an external URL must start with the literal origin of a listed host (a URL whose origin is only
+  known at runtime is never accepted), and `brain schema` lists the `redirects` key.
+
 ## [0.10.64] - 2026-12-11
 
 ### Changed

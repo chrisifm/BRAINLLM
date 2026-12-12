@@ -79,10 +79,16 @@ pub fn headers(text: &str) -> Vec<String> {
     out
 }
 
-/// Files a page asks for as it loads: scripts, styles, preloads and images.
+/// Files a page asks for as it loads: scripts, styles, preloads and eager images. An `<img>` or `<iframe>` with
+/// `loading="lazy"` waits until it nears the viewport, which is the fix this warning gives, so it is not counted.
 fn requests(html: &str) -> usize {
     let lower = html.to_ascii_lowercase();
-    ["<script src=", "<script type=\"module\" src=", "rel=\"stylesheet\"", "rel=\"modulepreload\"", "rel=\"preload\"", "<img "].iter().map(|tag| lower.matches(tag).count()).sum()
+    let eager = |tag: &str| lower.match_indices(tag).filter(|(at, _)| {
+        let rest = &lower[at + tag.len()..];
+        let open = &rest[..rest.find('>').unwrap_or(rest.len())];
+        !open.contains("loading=\"lazy\"") && !open.contains("loading='lazy'") && !open.contains("loading=lazy")
+    }).count();
+    ["<script src=", "<script type=\"module\" src=", "rel=\"stylesheet\"", "rel=\"modulepreload\"", "rel=\"preload\""].iter().map(|tag| lower.matches(tag).count()).sum::<usize>() + eager("<img ")
 }
 
 pub fn pages(html: &BTreeMap<String, String>) -> Vec<String> {
@@ -167,5 +173,12 @@ mod tests {
         let many = BTreeMap::from([("index.html".to_string(), "<img src=x>".repeat(41))]);
         assert_eq!(code(pages(&many)), ["B1899"]);
         assert!(pages(&BTreeMap::from([("index.html".to_string(), "<img src=x>".repeat(40))])).is_empty());
+    }
+    #[test]
+    fn lazy_images_are_not_requested_at_load() {
+        let lazy = "<img src=x alt=\"\" width=\"10\" height=\"10\" loading=\"lazy\">".repeat(172);
+        assert!(pages(&BTreeMap::from([("index.html".to_string(), lazy.clone())])).is_empty());
+        let mixed = format!("{lazy}{}", "<img src=x>".repeat(41));
+        assert_eq!(code(pages(&BTreeMap::from([("index.html".to_string(), mixed)]))), ["B1899"]);
     }
 }

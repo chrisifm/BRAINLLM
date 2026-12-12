@@ -494,6 +494,12 @@
       "default": "/",
       "description": "Path the app is hosted under: starts and ends with \"/\", e.g. \"/app/\". brain run, brain build and brain start serve every URL under it."
     },
+    "redirects": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "uniqueItems": true,
+      "description": "External hosts redirect() may target, e.g. [\"checkout.example.com\"] (B0710). The URL must start with the literal origin of a listed host: redirect('https://checkout.example.com/' + path)."
+    },
     "backend": {
       "type": "object",
       "additionalProperties": false,

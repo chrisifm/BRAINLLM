@@ -161,3 +161,15 @@ fn a_server_module_keeps_reading_undeclared_public_env_at_runtime() {
     let out = brain_codegen::compile_with(src, std::path::Path::new("server/x.jsbrain"), &Default::default()).unwrap();
     assert!(out.server_js.contains("process.env.PUBLIC_LATE") && out.server_js.contains("process.env[\"PRIVATE_KEY\"]"), "{}", out.server_js);
 }
+
+#[test]
+fn drv_that_passes_a_reactive_helper_by_reference_stays_reactive() {
+    // A `drv` whose signal is read only inside a local function passed as a value (`filter(over)`) was folded to a
+    // constant in production while dev kept it reactive: tests passed and the built counter never changed.
+    let src = "<script>\nlet n = sig(0)\nconst over = (x) => x > n\nconst rules = { over }\nconst LIMIT = 3\nlet viaHelper = drv(() => [1, 2, 3].filter(over).length)\nlet viaObject = drv(() => [1, 2, 3].filter(rules.over).length)\nlet constant = drv(() => LIMIT * 2)\n</script>\n<button type=\"button\" on:click={() => { n++ }}>{viaHelper} {viaObject} {constant}</button>";
+    let o = brain_codegen::compile(src, Path::new("comp/helper.brain")).unwrap_or_else(|d| panic!("{d:#?}"));
+    let js = &o.js;
+    assert!(js.contains("const viaHelper = drv("), "{js}");
+    assert!(js.contains("const viaObject = drv("), "{js}");
+    assert!(js.contains("const constant = LIMIT * 2;"), "{js}");
+}

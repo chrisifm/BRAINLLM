@@ -457,7 +457,7 @@ fn native_node_bindings(c: &Component, top: &HashMap<String, Kind>) -> HashSet<S
 }
 
 /// Signals never written and derived values that read nothing reactive (fixed point, conservative: shadowing is
-/// ignored and any call to a user function counts as reactive). Effects are never folded: an inline effect body ran
+/// ignored and any call to or reference of a user function counts as reactive). Effects are never folded: an inline effect body ran
 /// during SSR and prerender, and left no `fx` import, so a prerendered view became an island whose effect waited for
 /// the first user event.
 fn fold_plan(c: &Component) -> HashSet<String> {
@@ -466,6 +466,7 @@ fn fold_plan(c: &Component) -> HashSet<String> {
     let top = scope::top_bindings(c);
     let native_nodes = native_node_bindings(c, &top);
     let mut user_fns: HashSet<String> = HashSet::new();
+    let mut plain: Vec<(String, &Expr)> = Vec::new();
     let mut sigs = Vec::new();
     let mut drvs: Vec<(String, &Expr)> = Vec::new();
     for s in &c.script {
@@ -484,6 +485,7 @@ fn fold_plan(c: &Component) -> HashSet<String> {
                         (None, Some(Expr::Func(_))) => {
                             user_fns.insert(id.name.clone());
                         }
+                        (None, Some(e)) => plain.push((id.name.clone(), e)),
                         _ => {}
                     }
                 }
@@ -504,10 +506,26 @@ fn fold_plan(c: &Component) -> HashSet<String> {
             }).flatten())
             .collect()
     };
+    // A user function counts as reactive whether it is called or passed by reference (`list.filter(keep)`), and so
+    // does a plain top-level value built from one or from a cell (`const rules = { keep }`, an object whose getter
+    // reads a signal): dev keeps such a `drv` reactive, so folding it shipped a constant to production only.
+    let mut tainted = user_fns.clone();
+    let cells = reactive(&folded);
+    loop {
+        let more: Vec<String> = plain.iter().filter(|(n, e)| !tainted.contains(n) && {
+            let mut u = Uses::default();
+            u.expr(e);
+            !u.reads.is_disjoint(&tainted) || !u.calls.is_disjoint(&tainted) || !u.reads.is_disjoint(&cells)
+        }).map(|(n, _)| n.clone()).collect();
+        if more.is_empty() {
+            break;
+        }
+        tainted.extend(more);
+    }
     let pure = |e: &Expr, reactive: &HashSet<String>| {
         let mut u = Uses::default();
         u.expr(e);
-        u.reads.is_disjoint(reactive) && u.calls.is_disjoint(&user_fns) && !u.calls.contains("use")
+        u.reads.is_disjoint(reactive) && u.reads.is_disjoint(&tainted) && u.calls.is_disjoint(&tainted) && !u.calls.contains("use")
     };
     loop {
         let r = reactive(&folded);
